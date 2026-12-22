@@ -1,0 +1,19 @@
+# deps
+node_modules/
+.venv/
+__pycache__/
+
+# build output
+dist/
+build/
+*.egg-info/
+
+# env / secrets
+.env
+.env.*
+!.env.example
+
+# editors / OS
+.DS_Store
+.idea/
+.vscode/
