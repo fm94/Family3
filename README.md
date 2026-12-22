@@ -1,0 +1,240 @@
+# Rootline — family tree studio
+
+Rootline turns names, dates and fragments of family memory into a beautifully drawn family tree. It is a self-hosted web app: one small Node.js server stores every project as a JSON file on your machine, and you edit it from any browser — Linux, macOS, Windows or an iPhone on the same network. Every change saves automatically, and the finished tree exports as a high-resolution **PNG**, a one-page **PDF poster** or a scalable **SVG**.
+
+![Editor showing the 35-person demo family](docs/screenshots/editor.png)
+
+## Highlights
+
+- **Complex families, drawn automatically.** Remarriages, several partners, single parents, step-families, two family lines joined by a marriage and partner chains are laid out by a deterministic layout engine — no dragging cards into place. A 35-person, four-generation demo is one click away.
+- **Fast, obvious editing.** Select a card (or right-click it, or tap its ••• button) and add a partner, child or parent. Type a first name, family name, gender and dates; mark someone deceased to colour their card rose, living cards are green. Link someone who is already in the tree instead of creating a duplicate.
+- **Rich details.** Birth and death dates (ISO-like or free-form such as `abt. 1890`), places, occupation, notes and a photo that is resized in the browser and embedded in the tree.
+- **Your work is saved — visibly and safely.** Auto-save runs under a second after each change, the status chip shows *Saved* or *Unsaved changes*, and every saved tree has a revision number. Editing the same tree in two tabs shows an explicit conflict dialog instead of silently overwriting one version. Undo/redo covers 80 steps. An unsaved edit is flushed even if you press browser Back.
+- **A real project library.** Create, rename, duplicate, delete, save a `.json` backup and import it again later. Projects are stored on your own server, so you can close the browser and continue weeks later from any device.
+- **Print-quality exports.**
+  - **PNG** at 1×, 2× or 3× resolution with a warm paper background.
+  - **PDF poster** as a single large page at ~150 DPI, up to 200 inches.
+  - **SVG vector** with fonts and photos embedded, limited only by your design tool.
+  - Optional poster framing (family name, legend, export date and footer) and automatic adjustment when a tree exceeds a browser's canvas limit.
+- **Works on phones.** The editor becomes a full-screen inspector drawer on small screens, touch pan/zoom/pinch are supported, and the app can be added to an iPhone home screen.
+
+![Printed poster export of the demo family](docs/screenshots/poster.png)
+
+## Quick start (Linux or macOS)
+
+Requirements: **Node.js 20 or newer** and npm. There is no database and no external service to install.
+
+```bash
+npm ci
+npm run build
+npm start
+```
+
+Open <http://localhost:8787>. The server prints the local address and, if available, a network address such as `http://192.168.1.24:8787`.
+
+By default Rootline listens on `0.0.0.0:8787`, so a phone on the same Wi-Fi can open the printed network address. Saved projects live in `./data/*.json` — back up that folder (or use **Export backup** in the project menu) and you have backed up your family trees.
+
+> Rootline has no user accounts. Anyone who can reach the server can open and edit its trees. Keep it on your home network, or put it behind a reverse proxy with authentication / a VPN before exposing it to the internet.
+
+### Run it on a home server (systemd example)
+
+```ini
+# /etc/systemd/system/rootline.service
+[Unit]
+Description=Rootline family tree studio
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/rootline
+ExecStart=/usr/bin/npm start
+User=rootline
+Restart=on-failure
+Environment=NODE_ENV=production
+Environment=PORT=8787
+Environment=HOST=127.0.0.1
+Environment=DATA_DIR=/var/lib/rootline
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`sudo systemctl enable --now rootline` starts it. Create `/var/lib/rootline` owned by the `rootline` user, and adjust `/usr/bin/npm` if npm lives elsewhere (`which npm`). Behind a reverse proxy set `HOST=127.0.0.1` as above; a minimal Caddyfile gives HTTPS:
+
+```caddyfile
+tree.example.com {
+    reverse_proxy 127.0.0.1:8787
+}
+```
+
+HTTPS is worth it if you use the app away from home and want to install it on an iPhone home screen. A home VPN or Tailscale also works well.
+
+### Run it on a MacBook
+
+The same three commands work in Terminal: `npm ci`, `npm run build`, `npm start`. Other Macs, Linux machines and iPhones on the same Wi-Fi open `http://<your-mac-ip>:8787`. Keep the Mac awake (Energy settings) while you want the library reachable. For a persistent setup, run the same command from a `launchd` agent or a tool such as `pm2`.
+
+### iPhone / iPad
+
+1. Open `http://<server-ip>:8787` in Safari (or your HTTPS address).
+2. Tap **Share → Add to Home Screen**. Rootline ships a home-screen icon, standalone manifest and safe-area aware layout.
+
+<p align="center"><img src="docs/screenshots/mobile.png" width="300" alt="Rootline on an iPhone showing a selected person and the detail drawer"></p>
+
+## Using Rootline
+
+### Create and edit a tree
+
+1. On the library page choose **New family tree**, give it a name, and start from the empty canvas.
+2. Press **Add the first person** (or **Add person** afterwards). Only a given name is required; everything else can follow later.
+3. Click any card to open the **inspector** on the right (a full-screen drawer on phones). Quick actions at the top add a **Partner**, **Child** or **Parent**.
+   - If the person already has a partner, a new child is attached to that couple by default; choose *No second parent* to create a single-parent family instead.
+   - A person can have up to two parents. Adding a third is disabled.
+4. Right-click a card (desktop) or tap its **•••** corner button for the same actions plus **Edit details**, **Centre on this person** and **Delete person**.
+5. In the add dialog, switch from **Create new person** to **Link existing person** to connect someone already in the tree — for example a second parent, a partner introduced from another branch, or a child whose card exists already. Rootline filters out choices that would be invalid (the person themselves, a current partner, an ancestor/descendant or someone who already has two parents).
+6. Edit anything in the inspector: names, gender (female, male, non-binary, unknown), living/deceased status, dates, places, occupation, notes and photo. Marking someone living again clears death details.
+7. In the inspector’s relationship sections you can open a relative, **Unlink** a partner or child, or **Delete person**. Deleting a partner keeps the children attached to the remaining parent; unlinking a child keeps the child in the tree without parents.
+
+The canvas pans by dragging and zooms with the mouse wheel, trackpad, pinch gesture or the bottom-left controls. `Fit` returns to the whole tree; `100%` returns to actual size around the selection. The minimap in the bottom-right corner shows where you are in a large tree.
+
+### Saving and working across tabs
+
+There is no Save button to forget. A short debounce after your last keystroke writes the queued change to your server; the chip under the tree name shows what is happening:
+
+| Status | Meaning |
+| --- | --- |
+| `Saving…` | A request is in flight. |
+| `Saved 11:42 PM` | Everything is on disk. |
+| `Unsaved changes · Save now` | A change is queued; click or press Ctrl/⌘ S to save immediately. |
+| `Save failed · Retry` | The server was unreachable; your work is still in the tab. Retry saves it. |
+| `Save conflict` | Another tab or browser saved a newer revision. Nothing is overwritten until you choose. |
+
+A save conflict opens a dialog with the other version’s time and revision and three choices: **Load the newer version** (discard this tab’s unsaved edits), **Overwrite with mine** (force-save this tab) or **Save mine as a copy** (keep both as two projects and jump to the new copy). Navigation inside the app, links, browser Back and reloads never drop queued edits: the editor saves before leaving and warns on browser close if the server is unreachable.
+
+### Library, backups and transferring trees
+
+The library is the page at `/`. Each card shows an auto-generated preview, people/generations counts and when the tree was last edited.
+
+- **••• → Rename / Duplicate / Delete** manage projects. Duplicates are fully independent and named `(copy)`, `(copy 2)` and so on.
+- **••• → Export backup (.json)** downloads the complete project file. **Import `.json` backup** on the library page loads such a file as a new project through full schema validation. Imported files never overwrite an existing tree and get fresh IDs and revision 1.
+- On disk, each project is `DATA_DIR/<project-id>.json`, written atomically. To move everything, copy the `DATA_DIR` folder while the server is stopped, or copy files into `DATA_DIR` while it is stopped.
+- Projects are intentionally plain JSON: names, people and unions are easy to archive or inspect. Limits per tree are generous: up to 3,000 people, 4,000 unions and 1.5 MB of photo data per person.
+
+### Exporting images and PDFs
+
+Press **Export** in the top bar (enabled once the tree has at least one person):
+
+| Format | What you get |
+| --- | --- |
+| **PNG image** | A raster of the entire tree at 1×, 2× or 3×. The demo (35 people) at 2× is 8,590 × 2,040 px. Warm paper background, ideal for sharing, slides or printing. |
+| **PDF poster** | One large landscape or portrait page containing the whole tree at about 150 DPI. The demo poster is 57.3 × 13.6 in. Print it with “fit to page” for A4/Letter or send the single page to a poster printer. |
+| **SVG vector** | Resolution-independent output with embedded fonts and photos. Opens in browsers, Inkscape, Illustrator, Affinity and Figma; useful for very large trees or further editing. |
+
+**Poster framing** adds the family name, a small legend (living / deceased / female / male / non-binary), the export date and a footer to any format; switch it off for a bare tree with just the paper background.
+
+Every export is rendered locally in your browser from the same SVG renderer used by the editor, so what you see is what you get. The export dialog shows the actual pixel or page size for the current tree before you start. If a very large tree would exceed the browser’s safe raster size, Rootline automatically reduces the effective scale (shown in the dialog) rather than failing; SVG is unlimited. iPhone/iPad have a smaller canvas limit and the dialog tells you when that applies.
+
+### Keyboard shortcuts (desktop)
+
+| Keys | Action |
+| --- | --- |
+| `Enter` in the tree title | Rename the tree |
+| `F` | Fit the whole tree on screen |
+| `+` / `−` | Zoom in / out |
+| `?` or `/` | Open the “How Rootline works” help |
+| `Ctrl/⌘ + S` | Save now |
+| `Ctrl/⌘ + Z` | Undo |
+| `Ctrl/⌘ + Shift + Z` or `Ctrl/⌘ + Y` | Redo |
+| `Esc` | Close menus, search, dialogs and pickers |
+| Right-click a card; `Tab` / `Enter` on controls | Open card actions; full keyboard navigation |
+
+![Library page with saved family trees](docs/screenshots/library.png)
+
+## Configuration
+
+Copy `.env.example` to `.env` to override defaults; environment variables also work directly.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `8787` | Port for the production server (UI + API). |
+| `HOST` | `0.0.0.0` | Interface to bind. Use `127.0.0.1` behind a local reverse proxy, or `0.0.0.0` to allow phones/other computers on the LAN. |
+| `DATA_DIR` | `./data` | Folder for saved project JSON files. Relative to the working directory. |
+| `STATIC_DIR` | `./dist` | Built web assets served by the production server. |
+| `API_PORT` | `PORT` during dev | Port of the API server that the Vite dev server proxies to. |
+
+## Development
+
+```bash
+npm install
+npm run dev
+```
+
+`npm run dev` starts the API with live reload on `http://127.0.0.1:8787` and Vite on <http://localhost:5173> (accessible on your LAN too). Open the Vite URL; requests to `/api` are proxied to the API port.
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | API + Vite dev server with HMR. |
+| `npm run build` | Type-check (`tsc --noEmit`), build the client (`dist/`) and bundle the server (`dist-server/`). |
+| `npm start` | Run the production server from `dist-server/index.js`, serving `dist/`. |
+| `npm test` | Vitest unit + API integration tests (model, dates, validation, layout, renderer, export planner, HTTP API). |
+| `npm run test:e2e` | Build, then run Playwright on desktop (1440×900) and an iPhone 13 viewport. Starts its own server on port 8790 with a temporary data directory. |
+| `npm run test:all` | `npm test` followed by `npm run test:e2e`. |
+
+Playwright needs its Chromium browser once: `npx playwright install chromium`.
+
+### How it is put together
+
+```
+src/
+  shared/          pure TypeScript shared by browser and server
+    types.ts       Person, Union, FamilyProject, summaries
+    ops.ts         all edits (add/link/update/delete/unlink) with cycle & co-parent checks
+    validate.ts    strict project validation & normalisation for API and imports
+    generations.ts union-find generation groups + longest-path layering
+    layout.ts      deterministic card placement (FISTA row solver) and connector geometry
+    render.ts      single SVG renderer: editor cards, generations, poster chrome
+    exportPlan.ts  pixel/page dimensions, DPI, raster limits and adjustment
+    demo.ts        the 35-person Marchetti–Novák demo family
+  components/      TreeCanvas, Inspector, AddRelationModal, ExportModal, SearchBox, MiniPreview, dialogs…
+  pages/           LibraryPage, EditorPage
+  lib/             API client, editor store (undo/redo, autosave, conflict state), photo resize
+server/
+  app.ts           Express API: list/create/get/update/rename/duplicate/delete/import, static SPA fallback
+  store.ts         atomic JSON files in DATA_DIR, optimistic concurrency via revision
+tests/
+  unit/            ops, generations, layout invariants, renderer, validation, dates, export plans
+  server/          API contract, conflicts, import, path-safety, damaged-file handling
+  e2e/             Playwright flows: build/edit/save/reload, library lifecycle, exports, conflicts
+```
+
+A few design decisions that matter:
+
+- **Layout is computed, not dragged.** People joined by a partner union form a generation group; parent→child edges form a DAG whose longest path fixes each group’s generation. Within a row, cards are grouped into blocks (two partners sit side by side with a fixed gap) and a projected-gradient solver (FISTA) moves the blocks to satisfy no-overlap constraints while keeping each union’s anchor as close as possible to the mean position of its children. When two parent couples cannot both sit centred above a married couple, they flank the couple symmetrically instead of overlapping — a common real genealogy case. Connector buses get lanes so lines rarely cross; all geometry is deterministic, so refreshes and exports never reshuffle the tree.
+- **One renderer for editor and export.** `renderTreeSvg` and `renderExportSvg` build the same cards from the layout. The editor adds invisible hit areas, selection ring and ••• menu; export swaps those for poster framing and embeds the same web fonts.
+- **Optimistic concurrency on the server.** Every project has a `revision`; `PUT /api/projects/:id` requires `baseRevision` and returns `409` with the current server copy when stale. The UI turns that into the three-way conflict dialog. Writes use a temporary file + rename so a crash cannot leave a half-written tree.
+- **No framework on the server, no database.** Express 5 plus JSON files. The entire app is a single Node process, which makes it easy to run on a laptop, a Raspberry Pi or a small VPS.
+
+### API in brief
+
+All endpoints return JSON. `GET /api/health` returns `{ ok: true }`.
+
+| Method & path | Purpose |
+| --- | --- |
+| `GET /api/projects` | List summaries (counts, generations, preview data) newest-edited first. |
+| `POST /api/projects` | Create an empty tree (`{ name, description? }`) or the demo (`{ template: "demo" }`). |
+| `GET /api/projects/:id` | Read a full project. |
+| `PUT /api/projects/:id` | Save `{ project, baseRevision, force? }`; `409` with `{ code: "conflict", current }` on a stale revision unless `force: true`. |
+| `PATCH /api/projects/:id` | Rename `{ name }`. |
+| `POST /api/projects/:id/duplicate` | Copy a project as a new independent tree. |
+| `DELETE /api/projects/:id` | Delete a project. |
+| `POST /api/projects/import` | Import `{ project }` from a backup as a new project. |
+
+![Export dialog](docs/screenshots/export.png)
+
+## Troubleshooting
+
+- **Port already in use** — start with another port: `PORT=8788 npm start`.
+- **Phone cannot connect** — both devices must be on the same network, use the network address printed by the server (not `localhost`), and allow Node through the computer’s firewall. Some guest/company Wi‑Fi networks block device-to-device traffic.
+- **`npm start` says the web UI has not been built** — run `npm run build` first (it produces `dist/` and `dist-server/`).
+- **Large export adjusted down** — browser canvases have pixel limits (phones especially). Use 2× on desktop, export SVG for unlimited size, or hide framing to trim the canvas slightly.
+- **A conflict dialog appeared** — another tab or browser saved the same tree first. Pick which version to keep; *Save mine as a copy* keeps both.
+
+Rootline is self-contained and stores everything locally — your family stories stay on your server.

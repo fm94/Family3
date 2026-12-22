@@ -1,0 +1,444 @@
+import type { FamilyProject, Gender, Person } from './types';
+import { GENDER_LABELS } from './types';
+import {
+  CARD_H,
+  CARD_W,
+  type FamilyLayout,
+  type LayoutPerson,
+  type LayoutUnion,
+} from './layout';
+import {
+  cardLifespan,
+  formatLongDate,
+  lifespanText,
+  romanNumeral,
+} from './dates';
+import { displayName, initialsOf } from './model';
+
+/** Poster chrome dimensions, shared with the export planner in the UI. */
+export const EXPORT_HEADER_HEIGHT = 142;
+export const EXPORT_FOOTER_HEIGHT = 48;
+export const EXPORT_MIN_WIDTH = 1120;
+
+/* ───────────────────────────── palette & helpers ───────────────────────────── */
+
+const INK = '#1E2B27';
+const CONNECTOR = '#AA9D8B';
+
+const STATUS = {
+  living: { main: '#2E8B68', ink: '#1E6B4F', soft: '#EAF6F0', border: '#C9E5D6', to: '#EFF9F3' },
+  deceased: { main: '#B4524F', ink: '#8E3C3A', soft: '#FBEEEB', border: '#EDD4CF', to: '#FBF2F0' },
+} as const;
+
+const GENDER_COLOR: Record<Gender, string> = {
+  female: '#B45F81',
+  male: '#4C7CA1',
+  nonbinary: '#8062A8',
+  unknown: '#8B867D',
+};
+
+const GENDER_SYMBOL: Record<Gender, string> = {
+  female: '♀',
+  male: '♂',
+  nonbinary: 'N',
+  unknown: '?',
+};
+
+const SERIF = `'Fraunces Variable', Georgia, 'Times New Roman', serif`;
+const SANS = `'Manrope Variable', 'Helvetica Neue', Arial, sans-serif`;
+const SYMBOL_FONT = `'Manrope Variable', 'Segoe UI Symbol', 'Apple Symbols', 'DejaVu Sans', sans-serif`;
+
+export function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+type FontKind = 'serif' | 'sans';
+
+/** Approximate rendered width; intentionally errs on the wide side so text never collides. */
+export function estimateTextWidth(
+  text: string,
+  fontSize: number,
+  letterSpacing = 0,
+  kind: FontKind = 'sans',
+): number {
+  let width = 0;
+  const chars = Array.from(text);
+  for (const ch of chars) {
+    let ratio: number;
+    if (ch === ' ') ratio = 0.28;
+    else if ("iljtfrI1.,:;'!|".includes(ch)) ratio = 0.35;
+    else if ('mwMW'.includes(ch)) ratio = kind === 'serif' ? 0.94 : 0.9;
+    else if (/[A-Z]/.test(ch)) ratio = kind === 'serif' ? 0.69 : 0.73;
+    else if (/[0-9]/.test(ch)) ratio = 0.6;
+    else if (/[a-z]/.test(ch)) ratio = kind === 'serif' ? 0.51 : 0.57;
+    else if (/[\u00C0-\u024F]/.test(ch)) ratio = kind === 'serif' ? 0.6 : 0.62;
+    else ratio = 0.7;
+    width += ratio * fontSize + letterSpacing;
+  }
+  return width;
+}
+
+/** Shorten text with an ellipsis so it fits `maxWidth`. */
+export function truncateToWidth(
+  text: string,
+  maxWidth: number,
+  fontSize: number,
+  letterSpacing = 0,
+  kind: FontKind = 'sans',
+): string {
+  if (estimateTextWidth(text, fontSize, letterSpacing, kind) <= maxWidth) return text;
+  const chars = Array.from(text);
+  const ellipsis = '…';
+  while (chars.length > 0) {
+    chars.pop();
+    const candidate = `${chars.join('').trimEnd()}${ellipsis}`;
+    if (estimateTextWidth(candidate, fontSize, letterSpacing, kind) <= maxWidth) return candidate;
+  }
+  return ellipsis;
+}
+
+/* ───────────────────────────── style & defs ────────────────────────────────── */
+
+const TREE_STYLE = `
+.rl-given{font-family:${SERIF};font-weight:600;font-size:18px;letter-spacing:-.15px}
+.rl-family{font-family:${SANS};font-weight:700;font-size:9.5px;letter-spacing:1.35px}
+.rl-meta{font-family:${SANS};font-weight:600;font-size:11.5px;letter-spacing:.1px}
+.rl-initials{font-family:${SERIF};font-weight:600;font-size:19px}
+.rl-symbol{font-family:${SYMBOL_FONT};font-weight:700;font-size:10.5px}
+.rl-gen{font-family:${SANS};font-weight:700;font-size:9.5px;letter-spacing:1.15px;fill:#8B7B65}
+.rl-title{font-family:${SERIF};font-weight:600;letter-spacing:-.45px}
+.rl-eyebrow{font-family:${SANS};font-weight:700;font-size:10px;letter-spacing:2.1px;fill:#A47A45}
+.rl-subtitle{font-family:${SANS};font-weight:500;font-size:13px;fill:#6B6F66}
+.rl-legend{font-family:${SANS};font-weight:600;font-size:11.5px;fill:#4F5A54}
+.rl-footer{font-family:${SANS};font-weight:600;font-size:11px;fill:#8A7E6C}
+`;
+
+function treeDefs(prefix: string, people: Person[]): string {
+  const clips: string[] = [];
+  people.forEach((person, index) => {
+    if (!person.photo) return;
+    clips.push(
+      `<clipPath id="${prefix}-clip-${index}"><circle cx="47.5" cy="48" r="25.5"/></clipPath>`,
+    );
+  });
+  return `
+  <linearGradient id="${prefix}-card-living" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#EDF8F2"/>
+  </linearGradient>
+  <linearGradient id="${prefix}-card-deceased" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#FAF0ED"/>
+  </linearGradient>
+  <filter id="${prefix}-shadow" x="-18%" y="-22%" width="136%" height="158%" color-interpolation-filters="sRGB">
+    <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#3A2E20" flood-opacity="0.10"/>
+  </filter>
+  ${clips.join('')}`;
+}
+
+/* ───────────────────────────── connectors ──────────────────────────────────── */
+
+function renderUnion(union: LayoutUnion): string {
+  const parts: string[] = [];
+  for (const point of union.partnerPoints) {
+    parts.push(`M ${point.x.toFixed(2)} ${point.y.toFixed(2)} L ${point.x.toFixed(2)} ${union.busY.toFixed(2)}`);
+  }
+  if (union.maxX - union.minX > 0.5) {
+    parts.push(`M ${union.minX.toFixed(2)} ${union.busY.toFixed(2)} L ${union.maxX.toFixed(2)} ${union.busY.toFixed(2)}`);
+  }
+  for (const point of union.childPoints) {
+    parts.push(`M ${point.x.toFixed(2)} ${union.busY.toFixed(2)} L ${point.x.toFixed(2)} ${point.y.toFixed(2)}`);
+  }
+  if (parts.length === 0) return '';
+  return `<path class="rl-union" data-union-id="${escapeXml(union.id)}" d="${parts.join(' ')}"/>`;
+}
+
+/* ───────────────────────────── markers ─────────────────────────────────────── */
+
+function renderGenerationMarkers(layout: FamilyLayout): string {
+  const out: string[] = [];
+  for (const row of layout.rows) {
+    const label = `GEN ${romanNumeral(row.level + 1)}`;
+    const textWidth = estimateTextWidth(label, 9.5, 1.15, 'sans');
+    const pillWidth = Math.max(54, Math.ceil(textWidth + 22));
+    const centerX = 48;
+    out.push(
+      `<g class="rl-gen-marker"><rect x="${(centerX - pillWidth / 2).toFixed(1)}" y="${(row.centerY - 12).toFixed(1)}" width="${pillWidth}" height="24" rx="12" fill="#FAF6EF" stroke="#D9CEBD" stroke-width="1"/><text class="rl-gen" x="${centerX}" y="${(row.centerY + 3.4).toFixed(1)}" text-anchor="middle">${escapeXml(label)}</text></g>`,
+    );
+  }
+  return out.join('');
+}
+
+/* ───────────────────────────── cards ───────────────────────────────────────── */
+
+interface CardOptions {
+  interactive: boolean;
+  selected: boolean;
+  prefix: string;
+  clipIndex: number;
+  maxTextWidth: number;
+}
+
+function renderCard(person: Person, layoutPerson: LayoutPerson, options: CardOptions): string {
+  const status = person.deceased ? STATUS.deceased : STATUS.living;
+  const genderColor = GENDER_COLOR[person.gender] ?? GENDER_COLOR.unknown;
+  const givenRaw = person.givenName.trim();
+  const familyRaw = person.familyName.trim();
+  const primaryRaw = givenRaw || familyRaw || 'Unnamed';
+  const secondaryRaw = givenRaw && familyRaw && givenRaw !== familyRaw ? familyRaw.toUpperCase() : '';
+
+  const primary = escapeXml(truncateToWidth(primaryRaw, options.maxTextWidth, 18, -0.15, 'serif'));
+  const secondary = escapeXml(truncateToWidth(secondaryRaw, options.maxTextWidth, 9.5, 1.35, 'sans'));
+  const metaRaw = cardLifespan(person);
+  const meta = escapeXml(truncateToWidth(metaRaw, options.maxTextWidth - 14, 11.5, 0.1, 'sans'));
+  const fullName = displayName(person);
+  const title = `${fullName} · ${lifespanText(person)}`;
+
+  const photo = Boolean(person.photo);
+  const avatar = photo
+    ? `<circle cx="47.5" cy="48" r="25.5" fill="${status.soft}"/><image href="${escapeXml(person.photo)}" x="22" y="22.5" width="51" height="51" preserveAspectRatio="xMidYMid slice" clip-path="url(#${options.prefix}-clip-${options.clipIndex})"/>`
+    : `<circle cx="47.5" cy="48" r="25.5" fill="${status.soft}" stroke="${status.border}" stroke-width="1"/><text class="rl-initials" x="47.5" y="55" text-anchor="middle" fill="${status.ink}">${escapeXml(initialsOf(person))}</text>`;
+
+  const selectedRing = options.selected
+    ? `<rect class="rl-select-ring" x="-5.5" y="-5.5" width="${CARD_W + 11}" height="${CARD_H + 11}" rx="22.5" fill="none" stroke="#1F3D34" stroke-width="2.4"/>`
+    : '';
+
+  const menu = options.interactive
+    ? `<g class="rl-quick-menu" data-action="menu" data-person-id="${escapeXml(person.id)}">
+        <circle cx="${CARD_W - 5}" cy="5" r="16" fill="#FFFFFF" fill-opacity="0"/>
+        <circle cx="${CARD_W - 5}" cy="5" r="10.5" fill="#FFFDF9" stroke="#DED4C5" stroke-width="1"/>
+        <circle cx="${CARD_W - 8.5}" cy="5" r="1.25" fill="#6F766F"/>
+        <circle cx="${CARD_W - 5}" cy="5" r="1.25" fill="#6F766F"/>
+        <circle cx="${CARD_W - 1.5}" cy="5" r="1.25" fill="#6F766F"/>
+      </g>`
+    : '';
+
+  const classes = ['rl-node', person.deceased ? 'rl-node--deceased' : 'rl-node--living'];
+  if (options.selected) classes.push('rl-node--selected');
+
+  return `
+  <g class="${classes.join(' ')}" data-person-id="${escapeXml(person.id)}" transform="translate(${layoutPerson.x.toFixed(2)} ${layoutPerson.y.toFixed(2)})">
+    <title>${escapeXml(title)}</title>
+    ${selectedRing}
+    <rect class="rl-card" width="${CARD_W}" height="${CARD_H}" rx="18" fill="url(#${options.prefix}-card-${person.deceased ? 'deceased' : 'living'})" stroke="${status.border}" stroke-width="1" filter="url(#${options.prefix}-shadow)"/>
+    <rect x="2" y="22" width="4.5" height="52" rx="2.25" fill="${status.main}"/>
+    ${avatar}
+    <circle cx="67" cy="67" r="9.3" fill="#FFFFFF" stroke="${genderColor}" stroke-width="1.4"/>
+    <text class="rl-symbol" x="67" y="70.7" text-anchor="middle" fill="${genderColor}">${GENDER_SYMBOL[person.gender] ?? '?'}</text>
+    <text class="rl-given" x="85.5" y="36.5" fill="${INK}">${primary}</text>
+    <text class="rl-family" x="85.5" y="54.5" fill="#7A7F77">${secondary}</text>
+    <circle cx="89.7" cy="75.3" r="3.1" fill="${status.main}"/>
+    <text class="rl-meta" x="98" y="79.3" fill="${person.deceased ? status.ink : '#4C5A54'}">${meta}</text>
+    ${menu}
+  </g>`;
+}
+
+/* ───────────────────────────── tree parts ──────────────────────────────────── */
+
+export interface TreeRenderOptions {
+  /** Adds the little ••• quick-action button to cards (app only). */
+  interactive?: boolean;
+  selectedId?: string | null;
+  idPrefix?: string;
+}
+
+interface TreeParts {
+  defs: string;
+  body: string;
+  style: string;
+}
+
+function renderTreeParts(project: FamilyProject, layout: FamilyLayout, options: TreeRenderOptions): TreeParts {
+  const prefix = options.idPrefix ?? 'rl';
+  const interactive = options.interactive ?? false;
+  const byId = new Map(project.people.map((p) => [p.id, p]));
+  const clipIndex = new Map(project.people.map((p, i) => [p.id, i]));
+  const maxTextWidth = interactive ? 124 : 136;
+
+  const connectors = layout.unions.map(renderUnion).join('');
+  const markers = renderGenerationMarkers(layout);
+  const cards = [...layout.people.values()]
+    .map((lp) => {
+      const person = byId.get(lp.id);
+      if (!person) return '';
+      return renderCard(person, lp, {
+        interactive,
+        selected: options.selectedId === person.id,
+        prefix,
+        clipIndex: clipIndex.get(person.id) ?? 0,
+        maxTextWidth,
+      });
+    })
+    .join('');
+
+  return {
+    defs: treeDefs(prefix, project.people),
+    body: `
+  <g class="rl-markers">${markers}</g>
+  <g class="rl-connectors" fill="none" stroke="${CONNECTOR}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${connectors}</g>
+  <g class="rl-nodes">${cards}</g>`,
+    style: TREE_STYLE,
+  };
+}
+
+/** Inline, transparent-background SVG used by the editor canvas. */
+export function renderTreeSvg(project: FamilyProject, layout: FamilyLayout, options: TreeRenderOptions = {}): string {
+  if (layout.empty || layout.people.size === 0 || project.people.length === 0) return '';
+  const prefix = options.idPrefix ?? 'rl';
+  const parts = renderTreeParts(project, layout, { ...options, idPrefix: prefix });
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="tree-svg" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" role="img" aria-label="${escapeXml(`${project.name} family tree`)}"><defs>${parts.defs}</defs><style>${parts.style}</style>${parts.body}</svg>`;
+}
+
+/* ───────────────────────────── export poster ───────────────────────────────── */
+
+export interface ExportSvgOptions {
+  /** Embedded @font-face CSS so exported files render identically everywhere. */
+  fontCss?: string;
+  exportedAt?: Date;
+  includeChrome?: boolean;
+  minWidth?: number;
+  idPrefix?: string;
+}
+
+export interface ExportSvgResult {
+  svg: string;
+  width: number;
+  height: number;
+  headerHeight: number;
+  footerHeight: number;
+  treeOffsetX: number;
+  treeOffsetY: number;
+}
+
+function plural(count: number, singular: string, pluralWord: string): string {
+  return `${count} ${count === 1 ? singular : pluralWord}`;
+}
+
+function renderLegend(W: number): { markup: string; width: number } {
+  const right = W - 64;
+  const row1Y = 57;
+  const row2Y = 84;
+  const statusEntries = [
+    { label: 'Living', color: STATUS.living.main },
+    { label: 'Deceased', color: STATUS.deceased.main },
+  ];
+  const genderEntries: Array<{ label: string; gender: Gender }> = [
+    { label: 'Female', gender: 'female' },
+    { label: 'Male', gender: 'male' },
+    { label: 'Non-binary', gender: 'nonbinary' },
+    { label: 'Unknown', gender: 'unknown' },
+  ];
+  const measure = (label: string) => estimateTextWidth(label, 11.5, 0, 'sans');
+  const row1Width =
+    statusEntries.reduce((sum, e) => sum + 9 + 6 + measure(e.label), 0) + 16 * (statusEntries.length - 1);
+  const row2Width =
+    genderEntries.reduce((sum, e) => sum + 16 + 5 + measure(e.label), 0) + 16 * (genderEntries.length - 1);
+
+  let markup = '';
+  let x = right - row1Width;
+  for (const entry of statusEntries) {
+    markup += `<circle cx="${(x + 4.5).toFixed(1)}" cy="${row1Y}" r="4.3" fill="${entry.color}"/>`;
+    markup += `<text class="rl-legend" x="${(x + 15).toFixed(1)}" y="${row1Y + 4}">${escapeXml(entry.label)}</text>`;
+    x += 9 + 6 + measure(entry.label) + 16;
+  }
+  x = right - row2Width;
+  for (const entry of genderEntries) {
+    const color = GENDER_COLOR[entry.gender];
+    markup += `<circle cx="${(x + 8).toFixed(1)}" cy="${row2Y}" r="8" fill="#FFFFFF" stroke="${color}" stroke-width="1.3"/>`;
+    markup += `<text class="rl-symbol" x="${(x + 8).toFixed(1)}" y="${row2Y + 3.6}" text-anchor="middle" fill="${color}" font-size="9.5">${GENDER_SYMBOL[entry.gender]}</text>`;
+    markup += `<text class="rl-legend" x="${(x + 21).toFixed(1)}" y="${row2Y + 4}">${escapeXml(entry.label)}</text>`;
+    x += 16 + 5 + measure(entry.label) + 16;
+  }
+  return { markup, width: Math.max(row1Width, row2Width) };
+}
+
+/**
+ * Full poster SVG: paper background, title, legend, tree and footer.
+ * Everything is self-contained (fonts, photos) so it rasterises cleanly in any browser.
+ */
+export function renderExportSvg(
+  project: FamilyProject,
+  layout: FamilyLayout,
+  options: ExportSvgOptions = {},
+): ExportSvgResult {
+  const includeChrome = options.includeChrome ?? true;
+  const exportedAt = options.exportedAt ?? new Date();
+  const prefix = options.idPrefix ?? 'rl';
+  const parts = renderTreeParts(project, layout, { interactive: false, idPrefix: prefix });
+
+  const headerHeight = includeChrome ? EXPORT_HEADER_HEIGHT : 0;
+  const footerHeight = includeChrome ? EXPORT_FOOTER_HEIGHT : 0;
+  const width = includeChrome ? Math.max(layout.width, options.minWidth ?? EXPORT_MIN_WIDTH) : layout.width;
+  const height = includeChrome ? layout.height + headerHeight + footerHeight : layout.height;
+  const treeOffsetX = includeChrome ? Math.floor((width - layout.width) / 2) : 0;
+  const treeOffsetY = headerHeight;
+
+  const living = project.people.filter((p) => !p.deceased).length;
+  const deceased = project.people.length - living;
+  const generations = Math.max(1, layout.rows.length);
+  const subtitle = `${plural(project.people.length, 'person', 'people')} · ${plural(generations, 'generation', 'generations')} · ${living} living · ${deceased} deceased`;
+
+  const extraDefs = `
+  <linearGradient id="${prefix}-paper" x1="0" y1="0" x2="0.35" y2="1">
+    <stop offset="0" stop-color="#FCF9F4"/><stop offset="0.55" stop-color="#F8F4EC"/><stop offset="1" stop-color="#F3EDE3"/>
+  </linearGradient>${
+    includeChrome
+      ? `
+  <pattern id="${prefix}-dots" width="26" height="26" patternUnits="userSpaceOnUse">
+    <circle cx="1.6" cy="1.6" r="1.15" fill="#D7CDBD" fill-opacity="0.55"/>
+  </pattern>`
+      : ''
+  }`;
+
+  let chrome = '';
+  if (includeChrome) {
+    const legend = renderLegend(width);
+    const titleX = 126;
+    const titleMaxWidth = Math.max(180, width - titleX - 64 - legend.width - 36);
+    const title = escapeXml(truncateToWidth(project.name.trim() || 'Untitled family', titleMaxWidth, 38, -0.45, 'serif'));
+
+    chrome = `
+  <rect x="0" y="0" width="${width}" height="${height}" fill="url(#${prefix}-paper)"/>
+  <rect x="0" y="0" width="${width}" height="${height}" fill="url(#${prefix}-dots)"/>
+  <rect x="18" y="18" width="${width - 36}" height="${height - 36}" rx="20" fill="none" stroke="#D9CEBD" stroke-width="1" opacity="0.8"/>
+  <g class="rl-brandmark">
+    <circle cx="88" cy="60" r="23" fill="#1F3A32"/>
+    <path d="M88 54 L88 60 M80 60 L96 60 M80 60 L80 66 M96 60 L96 66" fill="none" stroke="#F5EFE4" stroke-width="1.7" stroke-linecap="round"/>
+    <circle cx="88" cy="51.5" r="3.1" fill="#EAC58B"/>
+    <circle cx="80" cy="68.5" r="3.1" fill="#F5EFE4"/>
+    <circle cx="96" cy="68.5" r="3.1" fill="#F5EFE4"/>
+  </g>
+  <text class="rl-eyebrow" x="${titleX}" y="47">FAMILY TREE · ROOTLINE</text>
+  <text class="rl-title" x="${titleX}" y="83" font-size="38" fill="#1D2B26">${title}</text>
+  <text class="rl-subtitle" x="${titleX}" y="108">${escapeXml(subtitle)}</text>
+  ${legend.markup}
+  <line x1="64" y1="128" x2="${width - 64}" y2="128" stroke="#DED4C4" stroke-width="1"/>
+  <line x1="64" y1="${height - 45}" x2="${width - 64}" y2="${height - 45}" stroke="#DED4C4" stroke-width="1"/>
+  <text class="rl-footer" x="64" y="${height - 20}">Drawn with Rootline</text>
+  <text class="rl-footer" x="${width - 64}" y="${height - 20}" text-anchor="end">Exported ${escapeXml(formatLongDate(exportedAt))}</text>`;
+  } else {
+    chrome = `
+  <rect x="0" y="0" width="${width}" height="${height}" fill="url(#${prefix}-paper)"/>
+  <rect x="0" y="0" width="${width}" height="${height}" fill="url(#${prefix}-dots)"/>`;
+  }
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+  <defs>${extraDefs}${parts.defs}</defs>
+  <style>${options.fontCss ?? ''}${parts.style}</style>
+  ${chrome}
+  <g transform="translate(${treeOffsetX} ${treeOffsetY})">${parts.body}</g>
+</svg>`;
+
+  return { svg, width, height, headerHeight, footerHeight, treeOffsetX, treeOffsetY };
+}
+
+/** Tiny human-readable legend labels used by UI hints. */
+export const GENDER_LEGEND = (Object.keys(GENDER_LABELS) as Gender[]).map((gender) => ({
+  gender,
+  label: GENDER_LABELS[gender],
+  symbol: GENDER_SYMBOL[gender],
+  color: GENDER_COLOR[gender],
+}));

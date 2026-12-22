@@ -1,0 +1,111 @@
+import type { FamilyProject, ProjectSummary } from '../shared/types';
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  current?: FamilyProject;
+
+  constructor(message: string, status: number, payload?: { code?: string; current?: FamilyProject }) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = payload?.code;
+    this.current = payload?.current;
+  }
+}
+
+const OFFLINE_MESSAGE = "Can't reach the Rootline server. Check your connection and try again.";
+
+interface RequestOptions {
+  method?: string;
+  body?: unknown;
+  signal?: AbortSignal;
+}
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method: options.method ?? 'GET',
+      headers: options.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: options.signal,
+      cache: 'no-store',
+    });
+  } catch (error) {
+    if ((error as Error).name === 'AbortError') throw new ApiError('The request timed out. Please try again.', 0);
+    throw new ApiError(OFFLINE_MESSAGE, 0);
+  }
+  if (response.status === 204) return undefined as T;
+  let data: unknown = null;
+  const text = await response.text();
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+  if (!response.ok) {
+    const payload = (data ?? {}) as { error?: string; code?: string; current?: FamilyProject };
+    const message = payload.error || `Request failed (${response.status}).`;
+    throw new ApiError(message, response.status, payload);
+  }
+  return data as T;
+}
+
+export const api = {
+  health(): Promise<{ ok: boolean }> {
+    return request('/api/health');
+  },
+
+  async listProjects(): Promise<ProjectSummary[]> {
+    const data = await request<{ projects: ProjectSummary[] }>('/api/projects');
+    return data.projects ?? [];
+  },
+
+  async getProject(id: string): Promise<FamilyProject> {
+    const data = await request<{ project: FamilyProject }>(`/api/projects/${encodeURIComponent(id)}`);
+    return data.project;
+  },
+
+  async createProject(input: { name?: string; description?: string; template?: 'empty' | 'demo' }): Promise<FamilyProject> {
+    const data = await request<{ project: FamilyProject }>('/api/projects', { method: 'POST', body: input });
+    return data.project;
+  },
+
+  async updateProject(id: string, project: FamilyProject, baseRevision: number, force = false): Promise<FamilyProject> {
+    const data = await request<{ project: FamilyProject }>(`/api/projects/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: { project, baseRevision, force },
+    });
+    return data.project;
+  },
+
+  async renameProject(id: string, name: string): Promise<FamilyProject> {
+    const data = await request<{ project: FamilyProject }>(`/api/projects/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: { name },
+    });
+    return data.project;
+  },
+
+  async duplicateProject(id: string): Promise<FamilyProject> {
+    const data = await request<{ project: FamilyProject }>(`/api/projects/${encodeURIComponent(id)}/duplicate`, {
+      method: 'POST',
+    });
+    return data.project;
+  },
+
+  async deleteProject(id: string): Promise<void> {
+    await request<void>(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  async importProject(project: unknown): Promise<FamilyProject> {
+    const data = await request<{ project: FamilyProject }>('/api/projects/import', {
+      method: 'POST',
+      body: { project },
+    });
+    return data.project;
+  },
+};

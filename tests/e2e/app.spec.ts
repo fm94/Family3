@@ -1,0 +1,428 @@
+import fs from 'node:fs';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import type { FamilyProject } from '../../src/shared/types';
+
+/* ────────────────────────────── helpers ─────────────────────────────────── */
+
+let sequence = 0;
+function uniqueName(prefix: string): string {
+  sequence += 1;
+  return `${prefix} ${Date.now().toString(36)}-${sequence}`;
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+async function apiCreate(request: APIRequestContext, payload: Record<string, unknown>): Promise<FamilyProject> {
+  const response = await request.post('/api/projects', { data: payload });
+  expect(response.status(), await response.text()).toBe(201);
+  return (await response.json()).project as FamilyProject;
+}
+
+async function apiGetProject(request: APIRequestContext, id: string): Promise<FamilyProject> {
+  const response = await request.get(`/api/projects/${id}`);
+  expect(response.status(), await response.text()).toBe(200);
+  return (await response.json()).project as FamilyProject;
+}
+
+async function selectViaSearch(page: Page, query: string): Promise<void> {
+  const desktopInput = page.locator('.topbar-search .searchbox-input');
+  if (await desktopInput.isVisible().catch(() => false)) {
+    await desktopInput.fill(query);
+    await expect(page.locator('.topbar-search .search-result').first()).toBeVisible();
+    await page.locator('.topbar-search .search-result').first().click();
+  } else {
+    await page.locator('.topbar-search-mobile').click();
+    const overlay = page.locator('.search-overlay-panel');
+    await expect(overlay).toBeVisible();
+    await overlay.locator('.searchbox-input').fill(query);
+    await expect(overlay.locator('.search-result').first()).toBeVisible();
+    await overlay.locator('.search-result').first().click();
+    await expect(overlay).toHaveCount(0);
+  }
+  await expect(page.locator('.inspector')).toBeVisible();
+}
+
+async function fillInspectorField(page: Page, label: string, value: string): Promise<void> {
+  const field = page.locator('.inspector .field').filter({ hasText: label }).locator('input').first();
+  await field.fill(value);
+}
+
+async function addPersonInAddModal(
+  page: Page,
+  details: { given: string; family?: string; gender: 'female' | 'male' | 'nonbinary'; birth?: string },
+): Promise<void> {
+  const modal = page.locator('.add-modal');
+  await expect(modal).toBeVisible();
+  const inputs = modal.locator('.relation-form input');
+  await inputs.nth(0).fill(details.given);
+  if (details.family) await inputs.nth(1).fill(details.family);
+  await modal.locator(`.gender-pill--${details.gender}`).click();
+  if (details.birth) await modal.locator('.field').filter({ hasText: 'Birth date' }).locator('input').fill(details.birth);
+  await modal.locator('button[type=submit]').click();
+  await expect(modal).toHaveCount(0);
+}
+
+function projectCard(page: Page, name: string) {
+  return page.locator('.project-card').filter({
+    has: page.locator('h3', { hasText: new RegExp(`^${escapeRegex(name)}$`) }),
+  });
+}
+
+async function openProjectFromLibrary(page: Page, name: string): Promise<void> {
+  await page.goto('/', { waitUntil: 'networkidle' });
+  const card = projectCard(page, name);
+  await expect(card).toBeVisible();
+  await card.locator('.project-title-link').click();
+  await expect(page).toHaveURL(/\/project\/fam_/);
+  await expect(page.locator('.tree-viewport svg')).toBeVisible();
+}
+
+/* ─────────────────────────────── tests ─────────────────────────────────── */
+
+test('saves demo edits and project renames, then restores them after reload', async ({ page, request }) => {
+  const name = uniqueName('E2E Demo');
+  const project = await apiCreate(request, { template: 'demo', name });
+
+  await page.goto(`/project/${project.id}`, { waitUntil: 'networkidle' });
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+  await expect(page.locator('.rl-node.rl-node--living')).toHaveCount(30);
+  await expect(page.locator('.rl-node.rl-node--deceased')).toHaveCount(5);
+
+  await selectViaSearch(page, 'Elena');
+  await expect(page.locator('.inspector-name')).toContainText('Elena Marchetti');
+  await fillInspectorField(page, 'OCCUPATION', 'Architect · E2E');
+  await expect.poll(async () => {
+    const saved = await apiGetProject(request, project.id);
+    return saved.people.find((person) => person.id === 'demo_elena')?.occupation;
+  }).toBe('Architect · E2E');
+
+  // Rename from the topbar title and let the automatic save settle.
+  const renamed = `${name} Renamed`;
+  const titleInput = page.locator('.title-input');
+  await titleInput.fill(renamed);
+  await titleInput.press('Enter');
+  await expect(page.locator('.title-input')).not.toBeFocused();
+  await expect(page.locator('.save-chip')).toContainText('Saved');
+  await expect.poll(async () => (await apiGetProject(request, project.id)).name).toBe(renamed);
+
+  // Everything is read back from the server, not just held in memory.
+  await page.reload({ waitUntil: 'networkidle' });
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+  await expect(page.locator('.title-input')).toHaveValue(renamed);
+  await selectViaSearch(page, 'Elena');
+  await expect(
+    page.locator('.inspector .field').filter({ hasText: 'OCCUPATION' }).locator('input').first(),
+  ).toHaveValue('Architect · E2E');
+});
+
+test('builds a family from an empty tree with a partner, a child and a parent', async ({ page, request }) => {
+  const name = uniqueName('E2E Build');
+  const project = await apiCreate(request, { name });
+
+  await page.goto(`/project/${project.id}`, { waitUntil: 'networkidle' });
+  await expect(page.locator('.empty-card')).toBeVisible();
+  await page.locator('.empty-actions .btn-primary').click();
+
+  // First person.
+  await expect(page.locator('.add-modal .modal-title')).toContainText('Add a person');
+  await addPersonInAddModal(page, { given: 'Ava', family: 'Test', gender: 'female', birth: '1950-05-01' });
+  await expect(page.locator('.inspector-name')).toContainText('Ava Test');
+  await expect(page.locator('.rl-node')).toHaveCount(1);
+
+  // Partner from the inspector quick actions.
+  await page.locator('.quick-action').filter({ hasText: 'Partner' }).click();
+  await expect(page.locator('.add-modal .modal-title')).toContainText('Add a partner to Ava');
+  await addPersonInAddModal(page, { given: 'Ben', family: 'Test', gender: 'male', birth: '1948' });
+  await expect(page.locator('.inspector-name')).toContainText('Ben Test');
+  await expect(page.locator('.rl-node')).toHaveCount(2);
+
+  // Child of the couple. Ben is selected, so the modal should default to Ava as the other parent.
+  await page.locator('.quick-action').filter({ hasText: 'Child' }).click();
+  await expect(page.locator('.add-modal .modal-title')).toContainText('Add a child to Ben');
+  const otherParent = page.locator('.add-modal .relation-form select').first();
+  await expect(otherParent.locator('option')).toHaveCount(2);
+  expect(await otherParent.inputValue()).not.toBe('');
+  await expect(otherParent.locator('option:checked')).toContainText('With Ava Test');
+  await addPersonInAddModal(page, { given: 'Cora', family: 'Test', gender: 'female' });
+  await expect(page.locator('.inspector-name')).toContainText('Cora Test');
+  await expect(page.locator('.rl-node')).toHaveCount(3);
+  await expect(page.locator('.rl-gen-marker')).toHaveCount(2);
+
+  // Parent of Ava.
+  await page.locator('.inspector-close').click();
+  await selectViaSearch(page, 'Ava');
+  await page.locator('.quick-action').filter({ hasText: 'Parent' }).click();
+  await expect(page.locator('.add-modal .modal-title')).toContainText('Add a parent to Ava');
+  await addPersonInAddModal(page, { given: 'Nora', family: 'Test', gender: 'female' });
+  await expect(page.locator('.rl-node')).toHaveCount(4);
+  await expect(page.locator('.rl-gen-marker')).toHaveCount(3);
+  await expect(page.locator('.save-chip')).toContainText('Saved');
+
+  // Relationships were saved correctly on the server.
+  await expect.poll(async () => {
+    const saved = await apiGetProject(request, project.id);
+    return `${saved.people.length} people / ${saved.unions.length} unions`;
+  }).toBe('4 people / 2 unions');
+  const saved = await apiGetProject(request, project.id);
+  const byName = (given: string) => saved.people.find((person) => person.givenName === given)!;
+  const couple = saved.unions.find(
+    (union) => union.partners.includes(byName('Ava').id) && union.partners.includes(byName('Ben').id),
+  );
+  expect(couple?.children).toEqual([byName('Cora').id]);
+  const parents = saved.unions.find((union) => union.children.includes(byName('Ava').id));
+  expect(parents?.partners).toEqual([byName('Nora').id]);
+
+  // Reloading restores exactly the same tree.
+  await page.reload({ waitUntil: 'networkidle' });
+  await expect(page.locator('.rl-node')).toHaveCount(4);
+  await expect(page.locator('.rl-gen-marker')).toHaveCount(3);
+  await selectViaSearch(page, 'Cora');
+  await expect(page.locator('.inspector-name')).toContainText('Cora Test');
+  await expect(page.locator('.person-chip').filter({ hasText: 'Ava Test' })).toBeVisible();
+  await expect(page.locator('.person-chip').filter({ hasText: 'Ben Test' })).toBeVisible();
+});
+
+test('manages projects from the library: rename, duplicate, open, delete', async ({ page, request }) => {
+  const name = uniqueName('E2E Library');
+  const project = await apiCreate(request, { name });
+  await page.goto('/', { waitUntil: 'networkidle' });
+
+  const card = projectCard(page, name);
+  await expect(card).toBeVisible();
+
+  // Rename through the card menu (not the editor title).
+  await card.locator('.project-more').click();
+  await page.locator('.project-menu .menu-item').filter({ hasText: 'Rename' }).click();
+  const dialog = page.locator('.modal-panel');
+  await expect(dialog).toContainText('Rename family tree');
+  const renamed = `${name} Archive`;
+  await dialog.locator('input').fill(renamed);
+  await dialog.locator('button[type=submit]').click();
+  await expect(dialog).toHaveCount(0);
+  const renamedCard = projectCard(page, renamed);
+  await expect(renamedCard).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await expect.poll(async () => (await apiGetProject(request, project.id)).name).toBe(renamed);
+
+  // Duplicate the empty tree.
+  await renamedCard.locator('.project-more').click();
+  await page.locator('.project-menu .menu-item').filter({ hasText: 'Duplicate' }).click();
+  const copyName = `${renamed} (copy)`;
+  const copyCard = projectCard(page, copyName);
+  await expect(copyCard).toBeVisible();
+  const listResponse = await request.get('/api/projects');
+  const summaries = (await listResponse.json()).projects as Array<{ id: string; name: string; peopleCount: number }>;
+  const originalSummary = summaries.find((summary) => summary.name === renamed);
+  const copySummary = summaries.find((summary) => summary.name === copyName);
+  expect(originalSummary).toBeTruthy();
+  expect(copySummary).toBeTruthy();
+  expect(copySummary?.id).not.toBe(originalSummary?.id);
+  expect(copySummary?.peopleCount).toBe(0);
+
+  // Open the copy, then leave through the in-app Back button.
+  await copyCard.locator('.project-title-link').click();
+  await expect(page).toHaveURL(new RegExp(`/project/${copySummary?.id}$`));
+  await expect(page.locator('.title-input')).toHaveValue(copyName);
+  await expect(page.locator('.tree-viewport svg')).toHaveCount(0);
+  await page.locator('.topbar-back').click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(copyCard).toBeVisible();
+
+  // Delete the original; the copy stays untouched.
+  await renamedCard.locator('.project-more').click();
+  await page.locator('.project-menu .menu-item').filter({ hasText: 'Delete tree' }).click();
+  await expect(page.locator('.modal-panel')).toContainText(renamed);
+  await page.locator('.modal-actions .btn-danger').click();
+  await expect(renamedCard).toHaveCount(0);
+  await expect(copyCard).toBeVisible();
+  await expect.poll(async () => (await request.get(`/api/projects/${project.id}`)).status()).toBe(404);
+  await expect.poll(async () => (await request.get(`/api/projects/${copySummary?.id}`)).status()).toBe(200);
+});
+
+test('flushes unsaved changes before browser Back leaves the editor', async ({ page, request }, testInfo) => {
+  test.skip(testInfo.project.name === 'mobile', 'History-blocker flow is covered on desktop.');
+
+  const name = uniqueName('E2E Back');
+  const project = await apiCreate(request, { template: 'demo', name });
+  await openProjectFromLibrary(page, name);
+
+  await selectViaSearch(page, 'Elena');
+  await fillInspectorField(page, 'OCCUPATION', 'Saved by the Back blocker');
+  await expect(page.locator('.save-chip')).toContainText('Unsaved changes');
+
+  // Leave immediately through browser history, before the debounce timer could fire.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.locator('.project-card').first()).toBeVisible();
+  await expect.poll(async () => {
+    const saved = await apiGetProject(request, project.id);
+    return saved.people.find((person) => person.id === 'demo_elena')?.occupation;
+  }).toBe('Saved by the Back blocker');
+
+  await openProjectFromLibrary(page, name);
+  await selectViaSearch(page, 'Elena');
+  await expect(
+    page.locator('.inspector .field').filter({ hasText: 'OCCUPATION' }).locator('input').first(),
+  ).toHaveValue('Saved by the Back blocker');
+});
+
+test('protects concurrent edits with the save-conflict dialog', async ({ page, context, request }, testInfo) => {
+  test.skip(testInfo.project.name === 'mobile', 'Two-tab editing is covered on desktop.');
+
+  const name = uniqueName('E2E Conflict');
+  const project = await apiCreate(request, { template: 'demo', name });
+  const secondPage = await context.newPage();
+
+  for (const tab of [page, secondPage]) {
+    await tab.goto(`/project/${project.id}`, { waitUntil: 'networkidle' });
+    await expect(tab.locator('.rl-node')).toHaveCount(35);
+  }
+
+  // Tab A saves first.
+  await selectViaSearch(page, 'Elena');
+  await fillInspectorField(page, 'OCCUPATION', 'Surveyor (tab A)');
+  await expect.poll(async () => {
+    const saved = await apiGetProject(request, project.id);
+    return saved.people.find((person) => person.id === 'demo_elena')?.occupation;
+  }).toBe('Surveyor (tab A)');
+
+  // Tab B is still on the old revision and gets a visible conflict instead of overwriting silently.
+  await selectViaSearch(secondPage, 'Elena');
+  await fillInspectorField(secondPage, 'OCCUPATION', 'Cartographer (tab B)');
+  const conflict = secondPage.locator('.conflict-modal');
+  await expect(conflict).toBeVisible();
+  await expect(conflict).toContainText('This tree was saved somewhere else');
+  await expect(secondPage.locator('.save-chip')).toContainText('Save conflict');
+
+  await conflict.locator('button').filter({ hasText: 'Overwrite with mine' }).click();
+  await expect(conflict).toHaveCount(0);
+  await expect.poll(async () => {
+    const saved = await apiGetProject(request, project.id);
+    return saved.people.find((person) => person.id === 'demo_elena')?.occupation;
+  }).toBe('Cartographer (tab B)');
+  expect((await apiGetProject(request, project.id)).revision).toBeGreaterThan(1);
+  await secondPage.close();
+});
+
+test('exports a print-ready PNG, a one-page PDF poster and an SVG vector file', async ({ page, request }, testInfo) => {
+  test.skip(testInfo.project.name === 'mobile', 'Full-size downloads are exercised on desktop.');
+
+  const name = uniqueName('E2E Export');
+  const project = await apiCreate(request, { template: 'demo', name });
+  await page.goto(`/project/${project.id}`, { waitUntil: 'networkidle' });
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+
+  async function downloadFormat(format: 'png' | 'pdf' | 'svg') {
+    await page.locator('.topbar-export').click();
+    const modal = page.locator('.export-modal');
+    await expect(modal).toBeVisible();
+    await page.locator(`.format-card[data-format="${format}"]`).click();
+    await expect(page.locator(`.format-card[data-format="${format}"]`)).toHaveAttribute('aria-checked', 'true');
+    // The metric for the selected format must be populated (regression: PDF used to show 0 × 0).
+    await expect(modal.locator(`[data-testid="metric-${format}"]`)).not.toContainText('0.0 × 0.0');
+
+    const downloadPromise = page.waitForEvent('download', { timeout: 60_000 });
+    await page.locator('[data-testid="export-submit"]').click();
+    const download = await downloadPromise;
+    const filePath = await download.path();
+    expect(filePath).toBeTruthy();
+    const buffer = fs.readFileSync(filePath as string);
+    await expect(modal).toHaveCount(0, { timeout: 15_000 });
+    return { filename: download.suggestedFilename(), buffer };
+  }
+
+  // ── PNG ──
+  const png = await downloadFormat('png');
+  expect(png.filename).toBe(`${name.replace(/\s+/g, '-')}-family-tree.png`);
+  expect(png.filename).not.toMatch(/[–—]/);
+  expect(png.buffer.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const pngWidth = png.buffer.readUInt32BE(16);
+  const pngHeight = png.buffer.readUInt32BE(20);
+  expect(pngWidth).toBeGreaterThan(8000);
+  expect(pngHeight).toBeGreaterThan(2000);
+  expect(png.buffer.length).toBeGreaterThan(200_000);
+
+  // ── PDF ──
+  const pdf = await downloadFormat('pdf');
+  expect(pdf.filename).toBe(`${name.replace(/\s+/g, '-')}-family-tree.pdf`);
+  expect(pdf.buffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+  expect(pdf.buffer.includes(Buffer.from('%%EOF'))).toBe(true);
+  expect(pdf.buffer.length).toBeGreaterThan(150_000);
+  const pdfText = pdf.buffer.toString('latin1');
+  expect((pdfText.match(/\/Type\s*\/Page(?![s])/g) ?? []).length).toBe(1);
+  const mediaBox = /\/MediaBox\s*\[\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(pdfText);
+  expect(mediaBox).not.toBeNull();
+  const [x0, y0, pageWidth, pageHeight] = (mediaBox as RegExpExecArray).slice(1).map(Number) as [
+    number,
+    number,
+    number,
+    number,
+  ];
+  expect(x0).toBe(0);
+  expect(y0).toBe(0);
+  expect(pageWidth).toBeGreaterThan(3000);
+  expect(pageWidth).toBeLessThanOrEqual(14_400.5);
+  expect(pageHeight).toBeGreaterThan(900);
+  expect(pageHeight).toBeLessThanOrEqual(14_400.5);
+  // A 2× export of the 35-person demo at ~150 DPI is a wide landscape poster.
+  expect(pageWidth).toBeGreaterThan(pageHeight * 2);
+
+  // ── SVG ──
+  const svg = await downloadFormat('svg');
+  expect(svg.filename).toBe(`${name.replace(/\s+/g, '-')}-family-tree.svg`);
+  const svgText = svg.buffer.toString('utf8');
+  expect(svgText.startsWith('<svg xmlns="http://www.w3.org/2000/svg"')).toBe(true);
+  expect(svgText).toContain(name);
+  expect(svgText).toContain('id="rl-paper"');
+  expect(svgText).toContain('Drawn with Rootline');
+  expect(svgText).not.toContain('rl-quick-menu');
+  expect(svgText).not.toContain('rl-select-ring');
+  expect((svgText.match(/class="rl-node /g) ?? []).length).toBe(35);
+  const svgWidth = Number(/<svg[^>]*\swidth="([\d.]+)"/.exec(svgText)?.[1]);
+  const svgHeight = Number(/<svg[^>]*\sheight="([\d.]+)"/.exec(svgText)?.[1]);
+  expect(svgWidth).toBeGreaterThan(4000);
+  expect(svgHeight).toBeGreaterThan(1000);
+  expect(svg.buffer.length).toBeGreaterThan(100_000);
+});
+
+test('keeps the export sheet and its action bar usable on a phone screen', async ({ page, request }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'Phone layout check.');
+
+  const name = uniqueName('E2E Phone Export');
+  const project = await apiCreate(request, { template: 'demo', name });
+  await page.goto(`/project/${project.id}`, { waitUntil: 'networkidle' });
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+
+  await page.locator('.topbar-export').click();
+  const modal = page.locator('.export-modal');
+  await expect(modal).toBeVisible();
+  // Let the bottom-sheet slide-up animation settle before measuring boxes.
+  await page.waitForTimeout(350);
+  const viewport = page.viewportSize();
+  expect(viewport).not.toBeNull();
+
+  async function expectInsideViewport(locator: ReturnType<Page['locator']>) {
+    const box = await locator.boundingBox();
+    expect(box).not.toBeNull();
+    const rect = box as NonNullable<typeof box>;
+    expect(rect.y).toBeGreaterThanOrEqual(0);
+    expect(rect.x).toBeGreaterThanOrEqual(0);
+    expect(rect.y + rect.height).toBeLessThanOrEqual((viewport as NonNullable<typeof viewport>).height + 1);
+    expect(rect.x + rect.width).toBeLessThanOrEqual((viewport as NonNullable<typeof viewport>).width + 1);
+  }
+
+  await expectInsideViewport(page.locator('.export-actions'));
+  await expectInsideViewport(page.locator('[data-testid="export-submit"]'));
+  await expect(page.locator('[data-testid="export-submit"]')).toBeInViewport();
+
+  // Switch to PDF; the metric must be real, then the button stays reachable after scrolling content.
+  await page.locator('.format-card[data-format="pdf"]').click();
+  await expect(page.locator('[data-testid="metric-pdf"]')).toContainText('in');
+  await expect(page.locator('[data-testid="metric-pdf"]')).not.toContainText('0.0 × 0.0');
+  await page.locator('.format-card[data-format="svg"]').click();
+  await expectInsideViewport(page.locator('.export-actions'));
+  await expect(page.locator('[data-testid="export-submit"]')).toBeInViewport();
+  await expect(page.locator('[data-testid="export-submit"]')).toContainText('Export SVG');
+});

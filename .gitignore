@@ -5,15 +5,26 @@ __pycache__/
 
 # build output
 dist/
+dist-server/
 build/
 *.egg-info/
+
+# runtime data (saved family projects)
+data/
 
 # env / secrets
 .env
 .env.*
 !.env.example
 
+# tests / reports
+playwright-report/
+test-results/
+coverage/
+blob-report/
+
 # editors / OS
 .DS_Store
 .idea/
 .vscode/
+*.log
