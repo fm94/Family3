@@ -10,7 +10,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import type { FamilyProject } from '../shared/types';
-import { unionConnectorPath, type FamilyLayout } from '../shared/layout';
+import type { FamilyLayout } from '../shared/layout';
 import { Icon } from './Icon';
 
 /* ───────────────────────────── types & constants ───────────────────────────── */
@@ -117,12 +117,11 @@ function MiniMap({ project, layout, view, size, onNavigate }: MiniMapProps) {
         <rect x="0.5" y="0.5" width={width - 1} height={height - 1} rx="9" fill="#FBF7F0" stroke="#E0D6C7" />
         <g transform={`translate(${offsetX} ${offsetY}) scale(${scale})`}>
           {layout.unions.map((union) => {
-            const d = unionConnectorPath(union);
-            if (!d) return null;
+            if (!union.connectorPath) return null;
             return (
               <path
                 key={union.id}
-                d={d}
+                d={union.connectorPath}
                 fill="none"
                 stroke="#BCAF9C"
                 strokeWidth={1.6 / scale}

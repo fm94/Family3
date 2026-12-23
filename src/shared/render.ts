@@ -3,7 +3,6 @@ import { GENDER_LABELS } from './types';
 import {
   CARD_H,
   CARD_W,
-  unionConnectorPath,
   type FamilyLayout,
   type LayoutPerson,
   type LayoutUnion,
@@ -12,7 +11,6 @@ import {
   cardLifespan,
   formatLongDate,
   lifespanText,
-  romanNumeral,
 } from './dates';
 import { displayName, initialsOf } from './model';
 
@@ -34,15 +32,11 @@ const STATUS = {
 const GENDER_COLOR: Record<Gender, string> = {
   female: '#B45F81',
   male: '#4C7CA1',
-  nonbinary: '#8062A8',
-  unknown: '#8B867D',
 };
 
 const GENDER_SYMBOL: Record<Gender, string> = {
   female: '♀',
   male: '♂',
-  nonbinary: 'N',
-  unknown: '?',
 };
 
 const SERIF = `'Fraunces Variable', Georgia, 'Times New Roman', serif`;
@@ -111,7 +105,6 @@ const TREE_STYLE = `
 .rl-meta{font-family:${SANS};font-weight:600;font-size:11.5px;letter-spacing:.1px}
 .rl-initials{font-family:${SERIF};font-weight:600;font-size:19px}
 .rl-symbol{font-family:${SYMBOL_FONT};font-weight:700;font-size:10.5px}
-.rl-gen{font-family:${SANS};font-weight:700;font-size:9.5px;letter-spacing:1.15px;fill:#8B7B65}
 .rl-title{font-family:${SERIF};font-weight:600;letter-spacing:-.45px}
 .rl-eyebrow{font-family:${SANS};font-weight:700;font-size:10px;letter-spacing:2.1px;fill:#A47A45}
 .rl-subtitle{font-family:${SANS};font-weight:500;font-size:13px;fill:#6B6F66}
@@ -143,26 +136,12 @@ function treeDefs(prefix: string, people: Person[]): string {
 /* ───────────────────────────── connectors ──────────────────────────────────── */
 
 function renderUnion(union: LayoutUnion): string {
-  const d = unionConnectorPath(union);
-  if (!d) return '';
-  return `<path class="rl-union" data-union-id="${escapeXml(union.id)}" d="${d}"/>`;
+  if (!union.connectorPath) return '';
+  return `<path class="rl-union" data-union-id="${escapeXml(union.id)}" d="${union.connectorPath}"/>`;
 }
 
 /* ───────────────────────────── markers ─────────────────────────────────────── */
 
-function renderGenerationMarkers(layout: FamilyLayout): string {
-  const out: string[] = [];
-  for (const row of layout.rows) {
-    const label = `GEN ${romanNumeral(row.level + 1)}`;
-    const textWidth = estimateTextWidth(label, 9.5, 1.15, 'sans');
-    const pillWidth = Math.max(54, Math.ceil(textWidth + 22));
-    const centerX = 48;
-    out.push(
-      `<g class="rl-gen-marker"><rect x="${(centerX - pillWidth / 2).toFixed(1)}" y="${(row.centerY - 12).toFixed(1)}" width="${pillWidth}" height="24" rx="12" fill="#FAF6EF" stroke="#D9CEBD" stroke-width="1"/><text class="rl-gen" x="${centerX}" y="${(row.centerY + 3.4).toFixed(1)}" text-anchor="middle">${escapeXml(label)}</text></g>`,
-    );
-  }
-  return out.join('');
-}
 
 /* ───────────────────────────── cards ───────────────────────────────────────── */
 
@@ -176,7 +155,7 @@ interface CardOptions {
 
 function renderCard(person: Person, layoutPerson: LayoutPerson, options: CardOptions): string {
   const status = person.deceased ? STATUS.deceased : STATUS.living;
-  const genderColor = GENDER_COLOR[person.gender] ?? GENDER_COLOR.unknown;
+  const genderColor = GENDER_COLOR[person.gender];
   const givenRaw = person.givenName.trim();
   const familyRaw = person.familyName.trim();
   const primaryRaw = givenRaw || familyRaw || 'Unnamed';
@@ -251,7 +230,6 @@ function renderTreeParts(project: FamilyProject, layout: FamilyLayout, options: 
   const maxTextWidth = interactive ? 124 : 136;
 
   const connectors = layout.unions.map(renderUnion).join('');
-  const markers = renderGenerationMarkers(layout);
   const cards = [...layout.people.values()]
     .map((lp) => {
       const person = byId.get(lp.id);
@@ -269,7 +247,6 @@ function renderTreeParts(project: FamilyProject, layout: FamilyLayout, options: 
   return {
     defs: treeDefs(prefix, project.people),
     body: `
-  <g class="rl-markers">${markers}</g>
   <g class="rl-connectors" fill="none" stroke="${CONNECTOR}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${connectors}</g>
   <g class="rl-nodes">${cards}</g>`,
     style: TREE_STYLE,
@@ -320,8 +297,6 @@ function renderLegend(W: number): { markup: string; width: number } {
   const genderEntries: Array<{ label: string; gender: Gender }> = [
     { label: 'Female', gender: 'female' },
     { label: 'Male', gender: 'male' },
-    { label: 'Non-binary', gender: 'nonbinary' },
-    { label: 'Unknown', gender: 'unknown' },
   ];
   const measure = (label: string) => estimateTextWidth(label, 11.5, 0, 'sans');
   const row1Width =

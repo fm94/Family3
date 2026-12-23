@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createDemoProject } from '../../src/shared/demo';
-import {
-  buildLayout,
-  unionConnectorGeometry,
-  unionConnectorPath,
-} from '../../src/shared/layout';
+import { CARD_W, PARTNER_GAP, buildLayout } from '../../src/shared/layout';
 import {
   addChild,
   addPartner,
@@ -36,7 +32,7 @@ describe('SVG rendering', () => {
     expect(renderTreeSvg({ ...demo, people: [], unions: [] }, layout)).toBe('');
   });
 
-  it('renders every person, union and generation marker', () => {
+  it('renders every person and union on the compact shelves without generation markers', () => {
     const svg = renderTreeSvg(demo, layout, { interactive: true });
     expect(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"')).toBe(true);
     expect(svg).toContain(`viewBox="0 0 ${layout.width} ${layout.height}"`);
@@ -44,7 +40,8 @@ describe('SVG rendering', () => {
     expect(countMatches(svg, /class="rl-node rl-node--living/g)).toBe(30);
     expect(countMatches(svg, /class="rl-node rl-node--deceased/g)).toBe(5);
     expect(countMatches(svg, /class="rl-union"/g)).toBe(layout.unions.length);
-    expect(countMatches(svg, /class="rl-gen-marker"/g)).toBe(4);
+    expect(countMatches(svg, /class="rl-gen-marker"/g)).toBe(0);
+    expect(svg).not.toContain('GEN I');
     expect(countMatches(svg, /class="rl-quick-menu"/g)).toBe(35);
     expect(svg).toContain('Giuseppe');
     expect(svg).toContain('Marchetti');
@@ -57,8 +54,6 @@ describe('SVG rendering', () => {
     expect(svg).toContain('#B4524F');
     expect(svg).toContain('1918 – 1998');
     expect(svg).toContain('Born 1946');
-    expect(svg).toContain('GEN I');
-    expect(svg).toContain('GEN IV');
   });
 
   it('adds the quick-action button only in interactive mode and a ring only for the selection', () => {
@@ -82,10 +77,18 @@ describe('SVG rendering', () => {
     project = child.project;
     const localLayout = buildLayout(project);
     const union = localLayout.unions[0];
-    const geometry = unionConnectorGeometry(union);
-    expect(geometry.marriage).not.toBeNull();
-    expect(geometry.stem).not.toBeNull();
-    const path = unionConnectorPath(union);
+    expect(union.marriage).not.toBeNull();
+    const marriage = union.marriage!;
+    expect(marriage.x2 - marriage.x1).toBeCloseTo(PARTNER_GAP, 2);
+    const fmt = (value: number) => String(Math.round(value * 100) / 100);
+    const path = union.connectorPath;
+    // Marriage line between facing edges at card mid-height, then a stem from its exact centre.
+    expect(path).toContain(`M ${fmt(marriage.x1)} ${fmt(marriage.y)} L ${fmt(marriage.x2)} ${fmt(marriage.y)}`);
+    expect(path).toContain(`M ${fmt(union.anchorX)} ${fmt(marriage.y)} L ${fmt(union.anchorX)}`);
+    expect(union.anchorX).toBeCloseTo((marriage.x1 + marriage.x2) / 2, 2);
+    const cardA = localLayout.people.get(first.personId)!;
+    const cardB = localLayout.people.get(second.personId)!;
+    expect(Math.abs(cardA.x - cardB.x)).toBeCloseTo(CARD_W + PARTNER_GAP, 2);
     const expected = `<path class="rl-union" data-union-id="${union.id}" d="${path}"/>`;
 
     const editorSvg = renderTreeSvg(project, localLayout, { interactive: true });
@@ -194,7 +197,9 @@ describe('poster export SVG', () => {
     expect(result.svg).toContain('Living');
     expect(result.svg).toContain('Deceased');
     expect(result.svg).toContain('Female');
-    expect(result.svg).toContain('Non-binary');
+    expect(result.svg).toContain('Male');
+    expect(result.svg).not.toContain('Non-binary');
+    expect(result.svg).not.toContain('Unknown');
     expect(result.svg).toContain('Drawn with Rootline');
     expect(result.svg).toContain('Exported 22 December 2026');
     expect(result.svg).toContain("font-family:'Fraunces Variable'");

@@ -4,6 +4,7 @@ import { computeGenerationModel } from '../../src/shared/generations';
 import {
   ModelError,
   addChild,
+  addChildren,
   addParent,
   addPartner,
   addStandalonePerson,
@@ -45,7 +46,7 @@ function starterTree() {
   project = a.project;
   const b = addPartner(project, a.personId, { givenName: 'Sam', familyName: 'Morgan', gender: 'male', birthDate: '1948' });
   project = b.project;
-  const c = addChild(project, a.personId, b.personId, { givenName: 'Casey', familyName: 'Morgan', gender: 'nonbinary', birthDate: '1975-04-03' });
+  const c = addChild(project, a.personId, b.personId, { givenName: 'Casey', familyName: 'Morgan', gender: 'female', birthDate: '1975-04-03' });
   project = c.project;
   return { project, alexId: a.personId, samId: b.personId, caseyId: c.personId };
 }
@@ -318,16 +319,132 @@ describe('editing, unlinking and deleting', () => {
     expect(() => unlinkPartner(project, 'missing', personId(project, 'Alex'))).toThrow(/not found/i);
   });
 
-  it('keeps every gender option and sibling helper working', () => {
+  it('supports only male and female and keeps sibling helpers working', () => {
     const { project, caseyId } = starterTree();
     const second = addChild(project, personId(project, 'Alex'), personId(project, 'Sam'), {
       givenName: 'Riley',
       gender: 'female',
     });
     const valid = expectValid(second.project);
-    expect(GENDERS).toEqual(['female', 'male', 'nonbinary', 'unknown']);
+    expect(GENDERS).toEqual(['female', 'male']);
     expect(valid.people.find((p) => p.givenName === 'Riley')?.gender).toBe('female');
     expect(getSiblings(valid, caseyId).map((p) => p.givenName)).toEqual(['Riley']);
     expect(getSiblings(valid, second.personId).map((p) => p.givenName)).toContain('Casey');
   });
 });
+
+describe('adding several children at once', () => {
+  it('creates all children under the same couple in one step and one order', () => {
+    let { project, alexId, samId, caseyId } = starterTree();
+    const before = project.unions[0];
+    const result = addChildren(project, alexId, samId, [
+      { givenName: 'Riley', familyName: 'Morgan', gender: 'female' },
+      { givenName: 'Jordan', familyName: 'Morgan', gender: 'male', birthDate: '1980' },
+      { givenName: 'Quinn', familyName: 'Morgan', gender: 'female' },
+    ]);
+    project = result.project;
+    expect(result.personIds).toHaveLength(3);
+    expect(project.unions).toHaveLength(1);
+    const union = project.unions[0];
+    expect(union.id).toBe(before.id);
+    expect(union.id).toBe(result.unionId);
+    expect(union.children).toEqual([caseyId, ...result.personIds]);
+    const added = result.personIds.map((id) => project.people.find((p) => p.id === id));
+    expect(added.map((p) => p?.givenName)).toEqual(['Riley', 'Jordan', 'Quinn']);
+    expect(added.map((p) => p?.gender)).toEqual(['female', 'male', 'female']);
+    expect(added[1]?.birthDate).toBe('1980');
+    expect(added.every((p) => p?.deceased === false && p?.familyName === 'Morgan')).toBe(true);
+    expect(expectValid(project)).toBeTruthy();
+    expect(getSiblings(project, caseyId).map((p) => p.givenName)).toEqual(['Riley', 'Jordan', 'Quinn']);
+    // Every new child is independently editable afterwards.
+    const renamed = updatePerson(project, result.personIds[1] as string, { occupation: 'Teacher', deceased: true, deathDate: '2045' });
+    expect(renamed.people.find((p) => p.id === result.personIds[1])?.occupation).toBe('Teacher');
+    expect(renamed.people.find((p) => p.id === result.personIds[2])?.occupation).toBe('');
+  });
+
+  it('uses the single-parent union for a batch when no second parent is chosen', () => {
+    const onlyParent = addStandalonePerson(createEmptyProject('Batch single'), { givenName: 'Parent', gender: 'male' });
+    let project = onlyParent.project;
+    const batch = addChildren(project, onlyParent.personId, null, [
+      { givenName: 'One', gender: 'female' },
+      { givenName: 'Two', gender: 'male' },
+    ]);
+    project = batch.project;
+    expect(project.unions).toHaveLength(1);
+    expect(project.unions[0].partners).toEqual([onlyParent.personId]);
+    expect(project.unions[0].children).toEqual(batch.personIds);
+    const again = addChildren(project, onlyParent.personId, null, [{ givenName: 'Three', gender: 'female' }]);
+    expect(again.project.unions).toHaveLength(1);
+    expect(again.unionId).toBe(batch.unionId);
+    expect(expectValid(again.project)).toBeTruthy();
+  });
+
+  it('rejects empty batches, missing parents and invalid co-parents without changing the project', () => {
+    const { project, alexId, samId, caseyId } = starterTree();
+    const snapshot = JSON.stringify(project);
+    expect(() => addChildren(project, alexId, samId, [])).toThrow(/at least one child/i);
+    expect(() => addChildren(project, 'missing', null, [{ givenName: 'X' }])).toThrow(/not found/i);
+    expect(() => addChildren(project, alexId, alexId, [{ givenName: 'X' }])).toThrow(/two different parents/i);
+    expect(() => addChildren(project, caseyId, alexId, [{ givenName: 'X' }])).toThrow(/co-parents/i);
+    expect(JSON.stringify(project)).toBe(snapshot);
+  });
+});
+
+describe('generation alignment across families', () => {
+  it('puts a mother\'s parents one generation above her, aligned with the father\'s parents', () => {
+    // Paternal line: great-grandfather -> grandfather -> father.
+    let project = createEmptyProject('Alignment');
+    const great = addStandalonePerson(project, { givenName: 'Great', gender: 'male' });
+    project = great.project;
+    const grandfather = addChild(project, great.personId, null, { givenName: 'Grandfather', gender: 'male' });
+    project = grandfather.project;
+    const father = addChild(project, grandfather.personId, null, { givenName: 'Father', gender: 'male' });
+    project = father.project;
+    // Maternal grandparents (no parents of their own on record) with two daughters.
+    const maternalGrandfather = addStandalonePerson(project, { givenName: 'Maternal Grandfather', gender: 'male' });
+    project = maternalGrandfather.project;
+    const maternalGrandmother = addPartner(project, maternalGrandfather.personId, { givenName: 'Maternal Grandmother', gender: 'female' });
+    project = maternalGrandmother.project;
+    const mother = addChild(project, maternalGrandfather.personId, maternalGrandmother.personId, { givenName: 'Mother', gender: 'female' });
+    project = mother.project;
+    const aunt = addChild(project, maternalGrandfather.personId, maternalGrandmother.personId, { givenName: 'Aunt', gender: 'female' });
+    project = aunt.project;
+    // Father marries Mother; they have a child.
+    project = linkPartner(project, father.personId, mother.personId).project;
+    const child = addChild(project, father.personId, mother.personId, { givenName: 'Child', gender: 'female' });
+    project = child.project;
+
+    expectValid(project);
+    const generations = computeGenerationModel(project);
+    const level = (name: string) => {
+      const person = project.people.find((p) => p.givenName === name);
+      if (!person) throw new Error(`Missing ${name}`);
+      return generations.personLevel.get(person.id);
+    };
+    // Paternal chain.
+    expect(level('Great')).toBe(0);
+    expect(level('Grandfather')).toBe(1);
+    expect(level('Father')).toBe(2);
+    // The mother and her sister belong to the same generation as the father, and the
+    // maternal grandparents belong one row above — beside the paternal grandfather,
+    // NOT beside the great-grandfather.
+    expect(level('Mother')).toBe(2);
+    expect(level('Aunt')).toBe(2);
+    expect(level('Maternal Grandfather')).toBe(1);
+    expect(level('Maternal Grandmother')).toBe(1);
+    expect(level('Child')).toBe(3);
+    expect(generations.levelCount).toBe(4);
+    expect(level('Maternal Grandfather')).toBe(level('Grandfather'));
+    expect(level('Maternal Grandfather')).not.toBe(level('Great'));
+  });
+
+  it('keeps partner chains together and is deterministic across repeated calls', () => {
+    const project = createDemoProject();
+    const first = computeGenerationModel(project);
+    const second = computeGenerationModel(project);
+    expect([...second.personLevel.entries()]).toEqual([...first.personLevel.entries()]);
+    expect([...second.groupOf.entries()]).toEqual([...first.groupOf.entries()]);
+    expect(first.groups.flatMap((g) => g.members).sort()).toEqual(project.people.map((p) => p.id).sort());
+  });
+});
+

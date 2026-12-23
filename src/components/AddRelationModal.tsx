@@ -11,7 +11,7 @@ import { Icon } from './Icon';
 export type AddKind = 'standalone' | RelationKind;
 
 export type AddPayload =
-  | { mode: 'new'; kind: AddKind; input: PersonInput; otherParentId: string | null }
+  | { mode: 'new'; kind: AddKind; inputs: PersonInput[]; otherParentId: string | null }
   | { mode: 'link'; kind: LinkKind; existingId: string; otherParentId: string | null };
 
 interface AddRelationModalProps {
@@ -26,16 +26,22 @@ interface AddRelationModalProps {
 const GENDER_SYMBOL: Record<Gender, string> = {
   female: '♀',
   male: '♂',
-  nonbinary: 'N',
-  unknown: '?',
 };
 
 const COPY: Record<AddKind, { eyebrow: string; cta: string; linkCta: string; newTitle: string }> = {
   standalone: { eyebrow: 'A NEW CHAPTER', cta: 'Add person', linkCta: 'Link person', newTitle: 'Add a person' },
   partner: { eyebrow: 'GROW THE FAMILY', cta: 'Add partner', linkCta: 'Link as partner', newTitle: 'Add a partner' },
-  child: { eyebrow: 'GROW THE FAMILY', cta: 'Add child', linkCta: 'Link as child', newTitle: 'Add a child' },
+  child: { eyebrow: 'GROW THE FAMILY', cta: 'Add child', linkCta: 'Link as child', newTitle: 'Add children' },
   parent: { eyebrow: 'GROW THE FAMILY', cta: 'Add parent', linkCta: 'Link as parent', newTitle: 'Add a parent' },
 };
+
+interface ChildDraft {
+  key: number;
+  givenName: string;
+  gender: Gender;
+}
+
+const MAX_CHILD_ROWS = 20;
 
 function normalizeText(value: string): string {
   return value
@@ -74,7 +80,7 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
     return anchor.familyName ?? '';
   });
   const [familyTouched, setFamilyTouched] = useState(false);
-  const [gender, setGender] = useState<Gender>('unknown');
+  const [gender, setGender] = useState<Gender>('female');
   const [deceased, setDeceased] = useState(false);
   const [birthDate, setBirthDate] = useState('');
   const [deathDate, setDeathDate] = useState('');
@@ -82,10 +88,15 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
   const [linkSelectedId, setLinkSelectedId] = useState<string | null>(null);
   const [linkQuery, setLinkQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [childRows, setChildRows] = useState<ChildDraft[]>([{ key: 0, givenName: '', gender: 'female' }]);
+  const [focusRowKey, setFocusRowKey] = useState<number | null>(null);
 
   const givenRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const rowRefs = useRef(new Map<number, HTMLInputElement | null>());
+  const nextRowKey = useRef(1);
   const firstRenderRef = useRef(true);
+  const isChildBatch = kind === 'child' && mode === 'new' && Boolean(anchor);
 
   useEffect(() => {
     if (firstRenderRef.current) {
@@ -94,11 +105,26 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
     }
     setError(null);
     const timer = window.setTimeout(() => {
-      if (mode === 'new') givenRef.current?.focus();
-      else searchRef.current?.focus();
+      if (mode === 'new') {
+        if (kind === 'child') rowRefs.current.get(childRows[0]?.key ?? 0)?.focus();
+        else givenRef.current?.focus();
+      } else {
+        searchRef.current?.focus();
+      }
     }, 20);
     return () => window.clearTimeout(timer);
+    // Focus only when the mode changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
+
+  useEffect(() => {
+    if (focusRowKey === null) return;
+    const timer = window.setTimeout(() => {
+      rowRefs.current.get(focusRowKey)?.focus();
+      setFocusRowKey(null);
+    }, 20);
+    return () => window.clearTimeout(timer);
+  }, [focusRowKey]);
 
   const existingParentUnion = anchor && kind === 'parent' ? parentUnionOf(project, anchor.id) : undefined;
   const existingParents = (existingParentUnion?.partners ?? [])
@@ -131,8 +157,55 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
     }
   };
 
+  const addChildRow = () => {
+    if (childRows.length >= MAX_CHILD_ROWS) return;
+    const key = nextRowKey.current;
+    nextRowKey.current += 1;
+    setChildRows((rows) => [...rows, { key, givenName: '', gender: 'female' }]);
+    setFocusRowKey(key);
+    if (error) setError(null);
+  };
+
+  const updateChildRow = (key: number, patch: Partial<Pick<ChildDraft, 'givenName' | 'gender'>>) => {
+    setChildRows((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+    if (error) setError(null);
+  };
+
+  const removeChildRow = (key: number) => {
+    setChildRows((rows) => {
+      if (rows.length <= 1) return rows;
+      return rows.filter((row) => row.key !== key);
+    });
+    if (error) setError(null);
+  };
+
+  const readyChildRows = childRows.filter((row) => row.givenName.trim().length > 0);
+
   const submitNew = (event: FormEvent) => {
     event.preventDefault();
+    if (isChildBatch) {
+      if (readyChildRows.length === 0) {
+        setError("Enter at least one child's name.");
+        rowRefs.current.get(childRows[0]?.key ?? 0)?.focus();
+        return;
+      }
+      const inputs: PersonInput[] = readyChildRows.map((row) => ({
+        givenName: row.givenName.trim(),
+        familyName: familyName.trim(),
+        gender: row.gender,
+        deceased: false,
+        birthDate: '',
+        deathDate: '',
+      }));
+      const result = onSubmit({
+        mode: 'new',
+        kind: 'child',
+        inputs,
+        otherParentId: otherParentId || null,
+      });
+      if (result) setError(result);
+      return;
+    }
     if (!givenName.trim() && !familyName.trim()) {
       setError('Please enter at least a given name or a family name.');
       givenRef.current?.focus();
@@ -149,7 +222,7 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
     const result = onSubmit({
       mode: 'new',
       kind,
-      input,
+      inputs: [input],
       otherParentId: kind === 'child' ? otherParentId || null : null,
     });
     if (result) setError(result);
@@ -177,7 +250,7 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
       : kind === 'partner'
         ? `Add a partner to ${shortName(anchor)}`
         : kind === 'child'
-          ? `Add a child to ${shortName(anchor)}`
+          ? `Add ${mode === 'new' ? 'children' : 'a child'} to ${shortName(anchor)}`
           : `Add a parent to ${shortName(anchor)}`;
 
   let subtitle: string;
@@ -186,9 +259,10 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
   } else if (kind === 'partner') {
     subtitle = `A partner sits beside ${shortName(anchor)}. You can add children to the couple afterwards.`;
   } else if (kind === 'child') {
+    const partnerName = partnerOptions[0]?.name ?? '';
     subtitle = partnerOptions.length > 0
-      ? `The child appears below ${shortName(anchor)} and their partner. Choose the other parent below.`
-      : `The child appears below ${shortName(anchor)}. You can add a partner to ${shortName(anchor)} later.`;
+      ? `Add one or several children below ${shortName(anchor)} and ${partnerName}. The other parent is preselected — names and sex are enough, and you can edit each child separately later.`
+      : `Add one or several children below ${shortName(anchor)}. Names and sex are enough; dates, photos and notes can be added afterwards.`;
   } else if (existingParents.length === 1) {
     subtitle = `${shortName(anchor)} already has one parent, ${shortName(existingParents[0])}. This adds a second parent beside them.`;
   } else {
@@ -196,6 +270,7 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
   }
 
   const activeCta = mode === 'link' ? copy.linkCta : copy.cta;
+  const batchCta = readyChildRows.length > 1 ? `Add ${readyChildRows.length} children` : 'Add child';
 
   return (
     <Modal
@@ -229,7 +304,133 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
         </div>
       )}
 
-      {mode === 'new' || !supportsLink ? (
+      {isChildBatch ? (
+        <form className="relation-form relation-form--children" onSubmit={submitNew} noValidate>
+          {anchor && partnerOptions.length > 0 ? (
+            <label className="field field--full">
+              <span className="field-label">Other parent</span>
+              <select
+                className="input select"
+                value={otherParentId}
+                onChange={(event) => handleOtherParentChange(event.target.value)}
+              >
+                {partnerOptions.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    With {option.name}
+                  </option>
+                ))}
+                <option value="">No second parent — single parent</option>
+              </select>
+              <span className="field-hint">Preselected from {shortName(anchor)}’s partner — change it if needed.</span>
+            </label>
+          ) : (
+            anchor && (
+              <div className="field-static">
+                <Icon name="info" size={15} /> {shortName(anchor)} has no partner in the tree yet, so these will be
+                single-parent children.
+              </div>
+            )
+          )}
+
+          <label className="field field--full">
+            <span className="field-label">
+              Family name <em>optional · used for all</em>
+            </span>
+            <input
+              className="input"
+              value={familyName}
+              onChange={(event) => {
+                setFamilyName(event.target.value);
+                setFamilyTouched(true);
+                if (error) setError(null);
+              }}
+              placeholder="e.g. Rossi"
+              maxLength={120}
+              autoComplete="off"
+            />
+          </label>
+
+          <div className="child-rows-head">
+            <span className="field-label">Children</span>
+            <span className="child-rows-hint">Names and sex are enough now — edit each child later.</span>
+          </div>
+
+          <div className="child-rows">
+            {childRows.map((row, index) => (
+              <div className="child-row" key={row.key}>
+                <span className="child-row-number" aria-hidden="true">
+                  {index + 1}
+                </span>
+                <input
+                  ref={(element) => {
+                    rowRefs.current.set(row.key, element);
+                  }}
+                  className="input child-row-name"
+                  value={row.givenName}
+                  onChange={(event) => updateChildRow(row.key, { givenName: event.target.value })}
+                  placeholder={index === 0 ? 'First child’s name' : 'Another child’s name'}
+                  aria-label={`Child ${index + 1} name`}
+                  maxLength={120}
+                  autoComplete="off"
+                  data-autofocus={index === 0 ? 'true' : undefined}
+                />
+                <div className="segmented segmented--sex" role="group" aria-label={`Child ${index + 1} sex`}>
+                  {GENDERS.map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      className={`sex-pill sex-pill--${option} ${row.gender === option ? 'is-active' : ''}`}
+                      aria-pressed={row.gender === option}
+                      onClick={() => updateChildRow(row.key, { gender: option })}
+                    >
+                      <span className="gender-symbol">{GENDER_SYMBOL[option]}</span>
+                      {GENDER_LABELS[option]}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="icon-btn child-row-remove"
+                  aria-label={`Remove child ${index + 1}`}
+                  title="Remove this row"
+                  disabled={childRows.length === 1}
+                  onClick={() => removeChildRow(row.key)}
+                >
+                  <Icon name="x" size={16} />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-soft btn-small add-child-row-btn"
+            onClick={addChildRow}
+            disabled={childRows.length >= MAX_CHILD_ROWS}
+          >
+            <Icon name="plus" size={16} /> Add another child
+          </button>
+          <p className="field-hint">
+            Leave a row empty to skip it. Each child is added separately below {anchor ? shortName(anchor) : 'the parent'} and
+            can have dates, a photo and notes edited afterwards.
+          </p>
+
+          {error && (
+            <p className="form-error" role="alert">
+              <Icon name="alert" size={15} /> {error}
+            </p>
+          )}
+
+          <div className="modal-actions">
+            <button type="button" className="btn btn-ghost" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary">
+              <Icon name="plus" size={18} /> {batchCta}
+            </button>
+          </div>
+        </form>
+      ) : mode === 'new' || !supportsLink ? (
         <form className="relation-form" onSubmit={submitNew} noValidate>
           <div className="form-grid">
             <label className="field">
@@ -290,8 +491,8 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
           )}
 
           <fieldset className="field field--full fieldset">
-            <legend className="field-label">Gender</legend>
-            <div className="segmented segmented--gender" role="group" aria-label="Gender">
+            <legend className="field-label">Sex</legend>
+            <div className="segmented segmented--gender" role="group" aria-label="Sex">
               {GENDERS.map((option) => (
                 <button
                   key={option}

@@ -14,6 +14,7 @@ import { buildLayout, layoutTopologyKey, type FamilyLayout } from '../shared/lay
 import { renderTreeSvg } from '../shared/render';
 import {
   addChild,
+  addChildren,
   addParent,
   addPartner,
   addStandalonePerson,
@@ -409,23 +410,33 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
       try {
         let next: FamilyProject;
         let resultPersonId: string;
+        let addedChildren = 0;
         const anchor = anchorId ? current.people.find((person) => person.id === anchorId) : undefined;
 
         if (payload.mode === 'new') {
+          const inputs = payload.inputs;
+          if (inputs.length === 0) return 'Add at least one person.';
           if (payload.kind === 'standalone') {
-            const result = addStandalonePerson(current, payload.input);
+            const result = addStandalonePerson(current, inputs[0]);
             next = result.project;
             resultPersonId = result.personId;
           } else if (payload.kind === 'partner') {
-            const result = addPartner(current, anchorId as string, payload.input);
+            const result = addPartner(current, anchorId as string, inputs[0]);
             next = result.project;
             resultPersonId = result.personId;
           } else if (payload.kind === 'child') {
-            const result = addChild(current, anchorId as string, payload.otherParentId, payload.input);
-            next = result.project;
-            resultPersonId = result.personId;
+            if (inputs.length > 1) {
+              const result = addChildren(current, anchorId as string, payload.otherParentId, inputs);
+              next = result.project;
+              resultPersonId = result.personIds[0];
+              addedChildren = result.personIds.length;
+            } else {
+              const result = addChild(current, anchorId as string, payload.otherParentId, inputs[0]);
+              next = result.project;
+              resultPersonId = result.personId;
+            }
           } else {
-            const result = addParent(current, anchorId as string, payload.input);
+            const result = addParent(current, anchorId as string, inputs[0]);
             next = result.project;
             resultPersonId = result.personId;
           }
@@ -448,6 +459,8 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
           message = `Linked ${addedName} as ${payload.kind === 'partner' ? 'partner' : payload.kind === 'child' ? 'child' : 'parent'}.`;
         } else if (payload.kind === 'standalone') {
           message = peopleCount === 0 ? `${addedName} is the first branch of this tree.` : `Added ${addedName}.`;
+        } else if (payload.kind === 'child' && addedChildren > 1) {
+          message = `Added ${addedChildren} children to ${anchor ? shortName(anchor) : 'the family'}.`;
         } else {
           message = `Added ${addedName} as ${payload.kind === 'partner' ? `${anchor ? shortName(anchor) : 'a'}'s partner` : payload.kind}.`;
         }

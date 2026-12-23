@@ -85,12 +85,18 @@ describe('project validation', () => {
     // Valid small photo data URL is accepted.
     const ok = validateProject({ ...base, people: [{ id: 'p1', photo: 'data:image/png;base64,iVBORw0KGgo=' }] });
     expect(ok.ok).toBe(true);
-    // Unknown gender/date fields are normalised instead of crashing.
+    // Only male and female exist; missing sex defaults to female, anything else is rejected.
     const soft = validateProject({ ...base, people: [{ id: 'p1', gender: 'martian', birthDate: 12 }] });
     expect(soft.ok).toBe(false); // birthDate must be text
-    const soft2 = validateProject({ ...base, people: [{ id: 'p1', gender: 'martian' }] });
-    expect(soft2.ok).toBe(true);
-    if (soft2.ok) expect(soft2.project.people[0].gender).toBe('unknown');
+    const badSex = validateProject({ ...base, people: [{ id: 'p1', gender: 'martian' }] });
+    expect(badSex.ok).toBe(false);
+    if (!badSex.ok) expect(badSex.error).toMatch(/male or female/i);
+    const noSex = validateProject({ ...base, people: [{ id: 'p1', gender: '' }] });
+    expect(noSex.ok).toBe(true);
+    if (noSex.ok) expect(noSex.project.people[0].gender).toBe('female');
+    for (const removed of ['nonbinary', 'unknown', 'other']) {
+      expect(validateProject({ ...base, people: [{ id: 'p1', gender: removed }] }).ok).toBe(false);
+    }
   });
 
   it('rejects invalid unions', () => {
@@ -120,7 +126,7 @@ describe('project validation', () => {
       id,
       givenName: id.toUpperCase(),
       familyName: '',
-      gender: 'unknown',
+      gender: 'female',
       deceased: false,
       birthDate: '',
       deathDate: '',

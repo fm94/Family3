@@ -65,6 +65,25 @@ export class ProjectStore {
     fs.renameSync(temp, file);
   }
 
+  /** Keep a rolling safety copy of a project before it is overwritten or deleted. */
+  private backup(project: FamilyProject): void {
+    try {
+      const dir = path.join(this.dataDir, '.backups', project.id);
+      fs.mkdirSync(dir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const file = path.join(dir, `rev-${String(project.revision).padStart(6, '0')}-${stamp}.json`);
+      fs.writeFileSync(file, `${JSON.stringify(project, null, 2)}\n`, 'utf8');
+      const keep = 20;
+      const names = fs.readdirSync(dir).filter((name) => name.endsWith('.json')).sort();
+      for (const old of names.slice(0, Math.max(0, names.length - keep))) {
+        fs.rmSync(path.join(dir, old), { force: true });
+      }
+    } catch (error) {
+      // A failed backup must never block a save; log it for the operator.
+      console.warn(`[rootline] Could not back up project ${project.id}: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+
   private summaryOf(project: FamilyProject): ProjectSummary {
     const generations = project.people.length > 0 ? computeGenerationModel(project).levelCount : 0;
     const livingCount = project.people.filter((p) => !p.deceased).length;
@@ -178,6 +197,7 @@ export class ProjectStore {
       updatedAt: now,
       revision: existing.revision + 1,
     };
+    this.backup(existing);
     this.writeFile(saved);
     return saved;
   }
@@ -192,6 +212,7 @@ export class ProjectStore {
       updatedAt: new Date().toISOString(),
       revision: existing.revision + 1,
     };
+    this.backup(existing);
     this.writeFile(saved);
     return saved;
   }
@@ -231,7 +252,8 @@ export class ProjectStore {
 
   remove(id: string): void {
     const file = this.fileFor(id);
-    this.get(id); // 404 if it does not exist / is unreadable
+    const existing = this.get(id); // 404 if it does not exist / is unreadable
+    this.backup(existing);
     fs.rmSync(file, { force: true });
   }
 }

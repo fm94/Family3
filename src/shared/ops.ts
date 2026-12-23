@@ -225,6 +225,30 @@ function appendChild(project: FamilyProject, parentId: string, otherParentId: st
   return { project: withUpdated({ ...project, unions }, now), unionId: resolved.unionId };
 }
 
+/** Create one or more children under `parentId` in a single undoable change. */
+export function addChildren(
+  project: FamilyProject,
+  parentId: string,
+  otherParentId: string | null,
+  inputs: PersonInput[],
+): { project: FamilyProject; personIds: string[]; unionId: string } {
+  if (inputs.length === 0) throw new ModelError('Add at least one child.');
+  requirePerson(project, parentId, 'Parent');
+  const now = nowIso();
+  // Validate the parent couple / single-parent family before creating anyone.
+  const resolved = resolveChildUnion(project, parentId, otherParentId, now);
+  const children = inputs.map((input) => makePerson(input, now));
+  const childIds = children.map((child) => child.id);
+  const unions = resolved.unions.map((u, index) =>
+    index === resolved.unionIndex ? { ...u, children: [...u.children, ...childIds] } : u,
+  );
+  return {
+    project: withUpdated({ ...project, people: [...project.people, ...children], unions }, now),
+    personIds: childIds,
+    unionId: resolved.unionId,
+  };
+}
+
 /** Create a new child under `parentId` (with an optional second parent, existing or single parent). */
 export function addChild(
   project: FamilyProject,
@@ -232,12 +256,8 @@ export function addChild(
   otherParentId: string | null,
   input: PersonInput,
 ): { project: FamilyProject; personId: string; unionId: string } {
-  requirePerson(project, parentId, 'Parent');
-  const now = nowIso();
-  const child = makePerson(input, now);
-  const withPerson: FamilyProject = { ...project, people: [...project.people, child] };
-  const result = appendChild(withPerson, parentId, otherParentId, child.id, now);
-  return { project: result.project, personId: child.id, unionId: result.unionId };
+  const result = addChildren(project, parentId, otherParentId, [input]);
+  return { project: result.project, personId: result.personIds[0] as string, unionId: result.unionId };
 }
 
 /** Link an existing (currently parentless) person as a child under `parentId` + optional co-parent. */

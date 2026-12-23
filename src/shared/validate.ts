@@ -1,5 +1,5 @@
 import type { FamilyProject, Gender, Person, Union } from './types';
-import { GENDERS, MAX_PEOPLE, MAX_PHOTO_CHARS, MAX_UNIONS, SCHEMA_VERSION } from './types';
+import { MAX_PEOPLE, MAX_PHOTO_CHARS, MAX_UNIONS, SCHEMA_VERSION } from './types';
 import { DATE_MAX, NAME_MAX, NOTES_MAX, OCCUPATION_MAX, PLACE_MAX, displayName } from './model';
 
 export type ValidationResult = { ok: true; project: FamilyProject } | { ok: false; error: string };
@@ -68,7 +68,10 @@ function validatePeople(raw: unknown, now: string): Person[] {
     const names = `${typeof r.givenName === 'string' ? r.givenName : ''} ${typeof r.familyName === 'string' ? r.familyName : ''}`.trim();
     const label = names ? `Person "${names}"` : `Person ${index + 1}`;
     const deceased = Boolean(r.deceased);
-    const gender = typeof r.gender === 'string' && (GENDERS as string[]).includes(r.gender) ? (r.gender as Gender) : 'unknown';
+    let gender: Gender;
+    if (r.gender === undefined || r.gender === null || r.gender === '') gender = 'female';
+    else if (r.gender === 'female' || r.gender === 'male') gender = r.gender;
+    else fail(`${label}: gender must be male or female.`);
     return {
       id,
       givenName: str(r.givenName, `${label}: given name`, NAME_MAX),

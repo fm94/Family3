@@ -29,8 +29,6 @@ interface InspectorProps {
 const GENDER_SYMBOL: Record<Gender, string> = {
   female: '♀',
   male: '♂',
-  nonbinary: 'N',
-  unknown: '?',
 };
 
 function SectionTitle({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
@@ -181,8 +179,8 @@ export function Inspector({
           </div>
 
           <fieldset className="field fieldset">
-            <legend className="field-label">Gender</legend>
-            <div className="segmented segmented--gender segmented--compact" role="group" aria-label="Gender">
+            <legend className="field-label">Sex</legend>
+            <div className="segmented segmented--gender segmented--compact" role="group" aria-label="Sex">
               {GENDERS.map((option) => (
                 <button
                   key={option}

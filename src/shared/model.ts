@@ -1,5 +1,5 @@
 import type { Gender, Person, PersonInput } from './types';
-import { GENDERS, MAX_PHOTO_CHARS } from './types';
+import { MAX_PHOTO_CHARS } from './types';
 
 export const NAME_MAX = 120;
 export const DATE_MAX = 60;
@@ -36,7 +36,7 @@ export function initialsOf(person: Pick<Person, 'givenName' | 'familyName'>): st
 }
 
 export function normalizeGender(value: unknown): Gender {
-  return typeof value === 'string' && (GENDERS as string[]).includes(value) ? (value as Gender) : 'unknown';
+  return value === 'male' ? 'male' : 'female';
 }
 
 function text(value: unknown, max: number): string {

@@ -170,7 +170,7 @@ describe('Rootline HTTP API', () => {
           id: 'p_new',
           givenName: 'New',
           familyName: 'Person',
-          gender: 'unknown',
+          gender: 'female',
           deceased: false,
           birthDate: '2000',
           deathDate: '',
@@ -342,6 +342,30 @@ describe('Rootline HTTP API', () => {
     await request(app).delete('/api/projects/unrelated').expect(500);
   });
 
+  it('keeps rolling safety backups before overwriting or deleting a project', async () => {
+    const created = await request(app).post('/api/projects').send({ name: 'Backup me' }).expect(201);
+    const id = created.body.project.id as string;
+    await request(app)
+      .put(`/api/projects/${id}`)
+      .send({ project: { ...created.body.project, name: 'Backup me v2' }, baseRevision: 1 })
+      .expect(200);
+    const backupDir = path.join(dataDir, '.backups', id);
+    const afterFirst = fs.readdirSync(backupDir).filter((name) => name.endsWith('.json'));
+    expect(afterFirst).toHaveLength(1);
+    const first = JSON.parse(fs.readFileSync(path.join(backupDir, afterFirst[0]), 'utf8'));
+    expect(first.revision).toBe(1);
+    expect(first.name).toBe('Backup me');
+
+    // Deleting the project also preserves its last saved copy.
+    await request(app).delete(`/api/projects/${id}`).expect(204);
+    const afterDelete = fs.readdirSync(backupDir).filter((name) => name.endsWith('.json')).sort();
+    expect(afterDelete).toHaveLength(2);
+    expect(afterDelete).toContain(afterFirst[0]);
+    expect(afterDelete.some((name) => /^rev-000002-/.test(name))).toBe(true);
+    const backups = afterDelete.map((name) => JSON.parse(fs.readFileSync(path.join(backupDir, name), 'utf8')));
+    expect(backups.map((p) => p.revision).sort()).toEqual([1, 2]);
+  });
+
   it('never lets dangerous project ids escape the data directory', async () => {
     for (const bad of ['..', '../etc/passwd', 'a/b', 'a\\b', 'x'.repeat(81), 'name with spaces']) {
       const response = await request(app).get(`/api/projects/${encodeURIComponent(bad)}`);
@@ -352,7 +376,9 @@ describe('Rootline HTTP API', () => {
     expect(traversal.body.error).toMatch(/not found/i);
     await request(app).delete('/api/projects/..%2Fsecret').expect(404);
     await request(app).put('/api/projects/not-valid-id').send({ project: {}, baseRevision: 1 }).expect(404);
-    // Only project files live in the data directory.
-    expect(fs.readdirSync(dataDir).every((name) => name.endsWith('.json'))).toBe(true);
+    // Project files (plus hidden safety backups) are the only things in the data directory.
+    expect(
+      fs.readdirSync(dataDir).every((name) => name.endsWith('.json') || name === '.backups'),
+    ).toBe(true);
   });
 });

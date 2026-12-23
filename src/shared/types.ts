@@ -2,7 +2,7 @@
 
 export const SCHEMA_VERSION = 1 as const;
 
-export type Gender = 'female' | 'male' | 'nonbinary' | 'unknown';
+export type Gender = 'female' | 'male';
 
 export interface Person {
   id: string;
@@ -96,11 +96,9 @@ export interface ProjectSummary {
 export const GENDER_LABELS: Record<Gender, string> = {
   female: 'Female',
   male: 'Male',
-  nonbinary: 'Non-binary',
-  unknown: 'Unknown',
 };
 
-export const GENDERS: Gender[] = ['female', 'male', 'nonbinary', 'unknown'];
+export const GENDERS: Gender[] = ['female', 'male'];
 
 export const MAX_PEOPLE = 3000;
 export const MAX_UNIONS = 4000;

@@ -9,12 +9,12 @@ const TIPS: Array<{ icon: IconName; title: string; body: string }> = [
   {
     icon: 'userPlus',
     title: 'Add people your way',
-    body: 'Use “Add person” for a new card, or right-click any card (or tap its ••• button) to add a partner, child or parent. You can always switch to “Link someone already in the tree” instead of creating a duplicate.',
+    body: 'Use “Add person” for a new card, or right-click any card (or tap its ••• button) to add a partner, child or parent. Adding a child lets you enter several children at once — just names and sex (female or male) — and edit each one separately afterwards. You can always switch to “Link someone already in the tree” instead of creating a duplicate.',
   },
   {
     icon: 'sprout',
     title: 'Let the layout do the work',
-    body: 'Cards arrange themselves into generations. Partners sit side by side, children hang beneath their parents, and remarriages branch cleanly. Nothing is ever dragged into place by hand.',
+    body: 'True generations stay in order, but instead of one endless horizontal line each generation wraps into centered shelves, so the tree stays balanced and printable. Partners sit side by side with a marriage line and one central drop to their children; where two connector lines cross, a small bridge makes the crossing clear. Nothing is ever dragged into place by hand.',
   },
   {
     icon: 'save',

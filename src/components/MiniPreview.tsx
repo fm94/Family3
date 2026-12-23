@@ -1,12 +1,6 @@
 import { memo, useMemo } from 'react';
 import type { Person, ProjectPreview } from '../shared/types';
-import {
-  buildLayout,
-  CARD_H,
-  CARD_W,
-  unionConnectorPath,
-  type FamilyLayout,
-} from '../shared/layout';
+import { buildLayout, CARD_H, CARD_W, type FamilyLayout } from '../shared/layout';
 import { initialsOf } from '../shared/model';
 import { escapeXml, truncateToWidth } from '../shared/render';
 
@@ -19,10 +13,7 @@ interface MiniPreviewProps {
 function renderMiniTree(preview: ProjectPreview, layout: FamilyLayout): string {
   const byId = new Map(preview.people.map((person) => [person.id, person]));
   const connectors = layout.unions
-    .map((union) => {
-      const d = unionConnectorPath(union);
-      return d ? `<path d="${d}"/>` : '';
-    })
+    .map((union) => (union.connectorPath ? `<path d="${union.connectorPath}"/>` : ''))
     .join('');
 
   const cards = [...layout.people.values()]

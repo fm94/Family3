@@ -77,48 +77,169 @@ export function computeGenerationModel(project: Topology): GenerationModel {
     }
   }
 
-  // ---- 3. Longest path layering (Kahn). Malformed cyclic imports are handled gracefully.
-  const indegree = new Map<string, number>();
-  for (const g of memberSet.keys()) indegree.set(g, 0);
-  for (const targets of edges.values()) for (const t of targets) indegree.set(t, (indegree.get(t) ?? 0) + 1);
-  const level = new Map<string, number>();
-  const queue: string[] = [];
+  // ---- 3. Generation levels ----
+  // A naive longest-path-from-roots assigns every root generation 0. In real trees that puts
+  // a mother's parents on the same row as a great-grandparent on the father's side whenever
+  // the mother married into a deeper paternal line. Instead we solve for levels that keep
+  // every parent→child edge as close as possible to exactly one row, per connected family.
   const byOrder = (a: string, b: string) =>
     (order.get([...(memberSet.get(a) ?? [])][0] ?? '') ?? 0) - (order.get([...(memberSet.get(b) ?? [])][0] ?? '') ?? 0);
+  const allGroups = [...memberSet.keys()].sort(byOrder);
+  const directed = new Map<string, string[]>();
+  const undirected = new Map<string, string[]>();
+  for (const g of allGroups) {
+    directed.set(g, []);
+    undirected.set(g, []);
+  }
+  for (const [from, targets] of edges) {
+    for (const to of targets) {
+      directed.get(from)?.push(to);
+      undirected.get(from)?.push(to);
+      undirected.get(to)?.push(from);
+    }
+  }
+
+  // Weakly connected components (each family/group of unrelated people is solved separately
+  // so that disconnected people still start on the first row).
+  const components: string[][] = [];
+  const seen = new Set<string>();
+  for (const start of allGroups) {
+    if (seen.has(start)) continue;
+    const comp: string[] = [];
+    const stack = [start];
+    seen.add(start);
+    while (stack.length > 0) {
+      const g = stack.pop() as string;
+      comp.push(g);
+      for (const neighbour of undirected.get(g) ?? []) {
+        if (!seen.has(neighbour)) {
+          seen.add(neighbour);
+          stack.push(neighbour);
+        }
+      }
+    }
+    comp.sort(byOrder);
+    components.push(comp);
+  }
+
+  const rawLevel = new Map<string, number>();
+  for (const comp of components) {
+    if (comp.length === 1) {
+      rawLevel.set(comp[0], 0);
+      continue;
+    }
+    const index = new Map(comp.map((g, i) => [g, i]));
+    const n = comp.length;
+    const degree = new Float64Array(n);
+    const neighbours: number[][] = Array.from({ length: n }, () => []);
+    const rhs = new Float64Array(n);
+    let edgeCount = 0;
+    for (const g of comp) {
+      const gi = index.get(g) as number;
+      for (const target of directed.get(g) ?? []) {
+        const ti = index.get(target);
+        if (ti === undefined) continue;
+        // Normal equations for Σ (level[child] - level[parent] - 1)² + λ Σ level².
+        degree[gi] += 1;
+        degree[ti] += 1;
+        neighbours[gi].push(ti);
+        neighbours[ti].push(gi);
+        rhs[gi] -= 1;
+        rhs[ti] += 1;
+        edgeCount += 1;
+      }
+    }
+    if (edgeCount === 0) {
+      for (const g of comp) rawLevel.set(g, 0);
+      continue;
+    }
+    const lambda = 1e-3;
+    for (let i = 0; i < n; i += 1) degree[i] += lambda;
+    // Conjugate gradient on the symmetric positive-definite system (L + λI) x = rhs.
+    const x = new Float64Array(n);
+    const r = new Float64Array(rhs);
+    const p = new Float64Array(rhs);
+    const applyA = (input: Float64Array): Float64Array => {
+      const out = new Float64Array(n);
+      for (let i = 0; i < n; i += 1) {
+        let sum = degree[i] * input[i];
+        for (const j of neighbours[i]) sum -= input[j];
+        out[i] = sum;
+      }
+      return out;
+    };
+    const dot = (a: Float64Array, b: Float64Array): number => {
+      let sum = 0;
+      for (let i = 0; i < n; i += 1) sum += a[i] * b[i];
+      return sum;
+    };
+    let rsOld = dot(r, r);
+    const rhsNorm = Math.max(1, rsOld);
+    const maxIterations = Math.min(6000, Math.max(200, n * 12));
+    for (let iteration = 0; iteration < maxIterations && rsOld > 1e-15 * rhsNorm; iteration += 1) {
+      const Ap = applyA(p);
+      const pAp = dot(p, Ap);
+      if (pAp <= 1e-18) break;
+      const alpha = rsOld / pAp;
+      for (let i = 0; i < n; i += 1) {
+        x[i] += alpha * p[i];
+        r[i] -= alpha * Ap[i];
+      }
+      const rsNew = dot(r, r);
+      const beta = rsNew / Math.max(rsOld, 1e-30);
+      for (let i = 0; i < n; i += 1) p[i] = r[i] + beta * p[i];
+      rsOld = rsNew;
+    }
+    let minRaw = Infinity;
+    for (let i = 0; i < n; i += 1) minRaw = Math.min(minRaw, x[i]);
+    for (let i = 0; i < n; i += 1) rawLevel.set(comp[i], x[i] - minRaw);
+  }
+
+  // Round to whole rows, then repair in topological order so every child sits at least one
+  // row below every parent (the exact constraint the family tree drawing relies on).
+  const level = new Map<string, number>();
+  for (const g of allGroups) level.set(g, Math.max(0, Math.round(rawLevel.get(g) ?? 0)));
+
+  const indegree = new Map<string, number>();
+  for (const g of allGroups) indegree.set(g, 0);
+  for (const targets of directed.values()) for (const t of targets) indegree.set(t, (indegree.get(t) ?? 0) + 1);
+  const queue: string[] = [];
   const pushReady = (g: string) => {
-    // Insert maintaining deterministic creation order.
     let i = queue.length;
     while (i > 0 && byOrder(queue[i - 1], g) > 0) i -= 1;
     queue.splice(i, 0, g);
   };
-  for (const [g, deg] of indegree) {
-    if (deg === 0) {
-      level.set(g, 0);
-      pushReady(g);
-    }
-  }
+  for (const [g, deg] of indegree) if (deg === 0) pushReady(g);
   const processed = new Set<string>();
   while (queue.length > 0) {
     const g = queue.shift() as string;
     if (processed.has(g)) continue;
     processed.add(g);
     const lg = level.get(g) ?? 0;
-    for (const t of edges.get(g) ?? []) {
+    for (const t of directed.get(g) ?? []) {
       level.set(t, Math.max(level.get(t) ?? 0, lg + 1));
       indegree.set(t, (indegree.get(t) ?? 1) - 1);
       if ((indegree.get(t) ?? 0) <= 0) pushReady(t);
     }
   }
-  // Any nodes stuck in a cycle: place them after already-layered predecessors, deterministically.
-  if (processed.size < memberSet.size) {
-    const rest = [...memberSet.keys()].filter((g) => !processed.has(g)).sort(byOrder);
+  // Malformed cyclic imports: keep a deterministic placement after solved predecessors.
+  if (processed.size < allGroups.length) {
+    const rest = allGroups.filter((g) => !processed.has(g));
     for (const g of rest) {
-      let lv = 0;
-      for (const [from, targets] of edges) {
-        if (targets.has(g) && processed.has(from)) lv = Math.max(lv, (level.get(from) ?? 0) + 1);
+      let lv = level.get(g) ?? 0;
+      for (const [from, targets] of directed) {
+        if (processed.has(from) && targets.includes(g)) lv = Math.max(lv, (level.get(from) ?? 0) + 1);
       }
-      level.set(g, lv);
+      level.set(g, Math.max(0, lv));
       processed.add(g);
+    }
+  }
+  // Normalise each family so its earliest member sits on row 0.
+  for (const comp of components) {
+    let min = Infinity;
+    for (const g of comp) min = Math.min(min, level.get(g) ?? 0);
+    if (Number.isFinite(min) && min > 0) {
+      for (const g of comp) level.set(g, (level.get(g) ?? 0) - min);
     }
   }
 

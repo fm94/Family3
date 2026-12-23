@@ -51,7 +51,7 @@ async function fillInspectorField(page: Page, label: string, value: string): Pro
 
 async function addPersonInAddModal(
   page: Page,
-  details: { given: string; family?: string; gender: 'female' | 'male' | 'nonbinary'; birth?: string },
+  details: { given: string; family?: string; gender: 'female' | 'male'; birth?: string },
 ): Promise<void> {
   const modal = page.locator('.add-modal');
   await expect(modal).toBeVisible();
@@ -61,6 +61,35 @@ async function addPersonInAddModal(
   await modal.locator(`.gender-pill--${details.gender}`).click();
   if (details.birth) await modal.locator('.field').filter({ hasText: 'Birth date' }).locator('input').fill(details.birth);
   await modal.locator('button[type=submit]').click();
+  await expect(modal).toHaveCount(0);
+}
+
+async function addChildrenInBatch(
+  page: Page,
+  children: Array<{ given: string; gender: 'female' | 'male' }>,
+  family?: string,
+): Promise<void> {
+  const modal = page.locator('.add-modal');
+  await expect(modal).toBeVisible();
+  const form = modal.locator('.relation-form--children');
+  await expect(form).toBeVisible();
+  if (family) {
+    await form.locator('label.field input.input').first().fill(family);
+  }
+  for (let index = 0; index < children.length; index += 1) {
+    if (index > 0) {
+      await form.locator('.add-child-row-btn').click();
+      await expect(form.locator('.child-row')).toHaveCount(index + 1);
+    }
+    const row = form.locator('.child-row').nth(index);
+    await row.locator('.child-row-name').fill(children[index].given);
+    await row.locator(`.sex-pill--${children[index].gender}`).click();
+  }
+  // Sex is restricted to male/female everywhere in the child sheet.
+  await expect(form.locator('.child-row').first().locator('.sex-pill')).toHaveCount(2);
+  await expect(modal).not.toContainText('Non-binary');
+  await expect(modal).not.toContainText('Unknown');
+  await form.locator('button[type=submit]').click();
   await expect(modal).toHaveCount(0);
 }
 
@@ -125,8 +154,11 @@ test('builds a family from an empty tree with a partner, a child and a parent', 
   await expect(page.locator('.empty-card')).toBeVisible();
   await page.locator('.empty-actions .btn-primary').click();
 
-  // First person.
+  // First person. Only female and male are offered.
   await expect(page.locator('.add-modal .modal-title')).toContainText('Add a person');
+  await expect(page.locator('.add-modal .gender-pill')).toHaveCount(2);
+  await expect(page.locator('.add-modal')).not.toContainText('Non-binary');
+  await expect(page.locator('.add-modal')).not.toContainText('Unknown');
   await addPersonInAddModal(page, { given: 'Ava', family: 'Test', gender: 'female', birth: '1950-05-01' });
   await expect(page.locator('.inspector-name')).toContainText('Ava Test');
   await expect(page.locator('.rl-node')).toHaveCount(1);
@@ -138,17 +170,27 @@ test('builds a family from an empty tree with a partner, a child and a parent', 
   await expect(page.locator('.inspector-name')).toContainText('Ben Test');
   await expect(page.locator('.rl-node')).toHaveCount(2);
 
-  // Child of the couple. Ben is selected, so the modal should default to Ava as the other parent.
+  // Children of the couple: Ben is selected, so the modal defaults to Ava as the other parent
+  // and allows adding several children in one go by name and sex.
   await page.locator('.quick-action').filter({ hasText: 'Child' }).click();
-  await expect(page.locator('.add-modal .modal-title')).toContainText('Add a child to Ben');
-  const otherParent = page.locator('.add-modal .relation-form select').first();
+  await expect(page.locator('.add-modal .modal-title')).toContainText('Add children to Ben');
+  const otherParent = page.locator('.add-modal .relation-form--children select').first();
   await expect(otherParent.locator('option')).toHaveCount(2);
   expect(await otherParent.inputValue()).not.toBe('');
   await expect(otherParent.locator('option:checked')).toContainText('With Ava Test');
-  await addPersonInAddModal(page, { given: 'Cora', family: 'Test', gender: 'female' });
+  await expect(page.locator('.add-modal .child-row')).toHaveCount(1);
+  await addChildrenInBatch(
+    page,
+    [
+      { given: 'Cora', gender: 'female' },
+      { given: 'Dorian', gender: 'male' },
+    ],
+    'Test',
+  );
+  await expect(page.locator('.rl-node')).toHaveCount(4);
   await expect(page.locator('.inspector-name')).toContainText('Cora Test');
-  await expect(page.locator('.rl-node')).toHaveCount(3);
-  await expect(page.locator('.rl-gen-marker')).toHaveCount(2);
+  // Cora and Dorian are two independent cards in the next generation, not one merged card.
+  await expect(page.locator('.rl-node').filter({ hasText: 'Dorian Test' })).toHaveCount(1);
 
   // Parent of Ava.
   await page.locator('.inspector-close').click();
@@ -156,28 +198,33 @@ test('builds a family from an empty tree with a partner, a child and a parent', 
   await page.locator('.quick-action').filter({ hasText: 'Parent' }).click();
   await expect(page.locator('.add-modal .modal-title')).toContainText('Add a parent to Ava');
   await addPersonInAddModal(page, { given: 'Nora', family: 'Test', gender: 'female' });
-  await expect(page.locator('.rl-node')).toHaveCount(4);
-  await expect(page.locator('.rl-gen-marker')).toHaveCount(3);
+  await expect(page.locator('.rl-node')).toHaveCount(5);
   await expect(page.locator('.save-chip')).toContainText('Saved');
 
   // Relationships were saved correctly on the server.
   await expect.poll(async () => {
     const saved = await apiGetProject(request, project.id);
     return `${saved.people.length} people / ${saved.unions.length} unions`;
-  }).toBe('4 people / 2 unions');
+  }).toBe('5 people / 2 unions');
   const saved = await apiGetProject(request, project.id);
   const byName = (given: string) => saved.people.find((person) => person.givenName === given)!;
   const couple = saved.unions.find(
     (union) => union.partners.includes(byName('Ava').id) && union.partners.includes(byName('Ben').id),
   );
-  expect(couple?.children).toEqual([byName('Cora').id]);
+  expect(couple?.children).toEqual([byName('Cora').id, byName('Dorian').id]);
+  expect(byName('Cora').gender).toBe('female');
+  expect(byName('Dorian').gender).toBe('male');
+  expect(byName('Cora').familyName).toBe('Test');
+  expect(byName('Dorian').familyName).toBe('Test');
   const parents = saved.unions.find((union) => union.children.includes(byName('Ava').id));
   expect(parents?.partners).toEqual([byName('Nora').id]);
 
   // Reloading restores exactly the same tree.
   await page.reload({ waitUntil: 'networkidle' });
-  await expect(page.locator('.rl-node')).toHaveCount(4);
-  await expect(page.locator('.rl-gen-marker')).toHaveCount(3);
+  await expect(page.locator('.rl-node')).toHaveCount(5);
+  await selectViaSearch(page, 'Dorian');
+  await expect(page.locator('.inspector-name')).toContainText('Dorian Test');
+  await page.locator('.inspector-close').click();
   await selectViaSearch(page, 'Cora');
   await expect(page.locator('.inspector-name')).toContainText('Cora Test');
   await expect(page.locator('.person-chip').filter({ hasText: 'Ava Test' })).toBeVisible();
@@ -340,9 +387,12 @@ test('exports a print-ready PNG, a one-page PDF poster and an SVG vector file', 
   expect(png.buffer.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
   const pngWidth = png.buffer.readUInt32BE(16);
   const pngHeight = png.buffer.readUInt32BE(20);
-  expect(pngWidth).toBeGreaterThan(8000);
-  expect(pngHeight).toBeGreaterThan(2000);
-  expect(png.buffer.length).toBeGreaterThan(200_000);
+  // Compact shelves mean a 2x PNG is a balanced poster, not an endlessly wide strip.
+  expect(pngWidth).toBeGreaterThan(4000);
+  expect(pngHeight).toBeGreaterThan(1800);
+  expect(pngWidth / pngHeight).toBeGreaterThan(1.3);
+  expect(pngWidth / pngHeight).toBeLessThan(3);
+  expect(png.buffer.length).toBeGreaterThan(150_000);
 
   // ── PDF ──
   const pdf = await downloadFormat('pdf');
@@ -362,12 +412,13 @@ test('exports a print-ready PNG, a one-page PDF poster and an SVG vector file', 
   ];
   expect(x0).toBe(0);
   expect(y0).toBe(0);
-  expect(pageWidth).toBeGreaterThan(3000);
+  expect(pageWidth).toBeGreaterThan(2000);
   expect(pageWidth).toBeLessThanOrEqual(14_400.5);
-  expect(pageHeight).toBeGreaterThan(900);
+  expect(pageHeight).toBeGreaterThan(800);
   expect(pageHeight).toBeLessThanOrEqual(14_400.5);
-  // A 2× export of the 35-person demo at ~150 DPI is a wide landscape poster.
-  expect(pageWidth).toBeGreaterThan(pageHeight * 2);
+  // A 2× export of the 35-person demo at ~150 DPI is a balanced landscape poster.
+  expect(pageWidth).toBeGreaterThan(pageHeight * 1.3);
+  expect(pageWidth).toBeLessThan(pageHeight * 3);
 
   // ── SVG ──
   const svg = await downloadFormat('svg');
@@ -382,8 +433,8 @@ test('exports a print-ready PNG, a one-page PDF poster and an SVG vector file', 
   expect((svgText.match(/class="rl-node /g) ?? []).length).toBe(35);
   const svgWidth = Number(/<svg[^>]*\swidth="([\d.]+)"/.exec(svgText)?.[1]);
   const svgHeight = Number(/<svg[^>]*\sheight="([\d.]+)"/.exec(svgText)?.[1]);
-  expect(svgWidth).toBeGreaterThan(4000);
-  expect(svgHeight).toBeGreaterThan(1000);
+  expect(svgWidth).toBeGreaterThan(2000);
+  expect(svgHeight).toBeGreaterThan(900);
   expect(svg.buffer.length).toBeGreaterThan(100_000);
 });
 

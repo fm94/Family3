@@ -6,10 +6,10 @@ Rootline turns names, dates and fragments of family memory into a beautifully dr
 
 ## Highlights
 
-- **Complex families, drawn automatically.** Remarriages, several partners, single parents, step-families, two family lines joined by a marriage and partner chains are laid out by a deterministic layout engine — no dragging cards into place. A 35-person, four-generation demo is one click away.
-- **Fast, obvious editing.** Select a card (or right-click it, or tap its ••• button) and add a partner, child or parent. Type a first name, family name, gender and dates; mark someone deceased to colour their card rose, living cards are green. Link someone who is already in the tree instead of creating a duplicate.
+- **Complex families, drawn automatically.** Remarriages, several partners, single parents, step-families, two family lines joined by a marriage and partner chains are laid out by a deterministic engine — no dragging cards into place. Generations stay in the right order, but instead of one endless horizontal line each generation wraps into centered shelves, so the tree stays compact and printable. Where connectors cross, a small bridge arc makes the crossing obvious. A 35-person, four-generation demo is one click away.
+- **Fast, obvious editing.** Select a card (or right-click it, or tap its ••• button) and add a partner, child or parent. Add several children in one go by typing a name and choosing sex (female or male) for each; every child becomes an independent card you can edit separately. Type a first name, family name, sex and dates; mark someone deceased to colour their card rose, living cards are green. Link someone who is already in the tree instead of creating a duplicate.
 - **Rich details.** Birth and death dates (ISO-like or free-form such as `abt. 1890`), places, occupation, notes and a photo that is resized in the browser and embedded in the tree.
-- **Your work is saved — visibly and safely.** Auto-save runs under a second after each change, the status chip shows *Saved* or *Unsaved changes*, and every saved tree has a revision number. Editing the same tree in two tabs shows an explicit conflict dialog instead of silently overwriting one version. Undo/redo covers 80 steps. An unsaved edit is flushed even if you press browser Back.
+- **Your work is saved — visibly and safely.** Auto-save runs under a second after each change, the status chip shows *Saved* or *Unsaved changes*, and every saved tree has a revision number. Editing the same tree in two tabs shows an explicit conflict dialog instead of silently overwriting one version. Before any overwrite or delete the server keeps a rolling copy of the previous revision under `DATA_DIR/.backups/`, so even a mistaken save can be recovered. Undo/redo covers 80 steps. An unsaved edit is flushed even if you press browser Back.
 - **A real project library.** Create, rename, duplicate, delete, save a `.json` backup and import it again later. Projects are stored on your own server, so you can close the browser and continue weeks later from any device.
 - **Print-quality exports.**
   - **PNG** at 1×, 2× or 3× resolution with a warm paper background.
@@ -32,7 +32,7 @@ npm start
 
 Open <http://localhost:8787>. The server prints the local address and, if available, a network address such as `http://192.168.1.24:8787`.
 
-By default Rootline listens on `0.0.0.0:8787`, so a phone on the same Wi-Fi can open the printed network address. Saved projects live in `./data/*.json` — back up that folder (or use **Export backup** in the project menu) and you have backed up your family trees.
+By default Rootline listens on `0.0.0.0:8787`, so a phone on the same Wi-Fi can open the printed network address. Saved projects live in `./data/*.json`, and automatic rolling safety copies of earlier revisions live in `./data/.backups/<project-id>/` (last 20 per tree). Back up the whole `./data` folder (or use **Export backup** in the project menu) and you have backed up your family trees.
 
 > Rootline has no user accounts. Anyone who can reach the server can open and edit its trees. Keep it on your home network, or put it behind a reverse proxy with authentication / a VPN before exposing it to the internet.
 
@@ -86,11 +86,11 @@ The same three commands work in Terminal: `npm ci`, `npm run build`, `npm start`
 1. On the library page choose **New family tree**, give it a name, and start from the empty canvas.
 2. Press **Add the first person** (or **Add person** afterwards). Only a given name is required; everything else can follow later.
 3. Click any card to open the **inspector** on the right (a full-screen drawer on phones). Quick actions at the top add a **Partner**, **Child** or **Parent**.
-   - If the person already has a partner, a new child is attached to that couple by default; choose *No second parent* to create a single-parent family instead.
+   - **Child** opens a list where you can add several children at once: type each child's name, pick **Female** or **Male**, and press **Add another child** for more rows. The other parent is preselected from the person's partner (choose *No second parent* for a single-parent family); each child can be edited separately afterwards.
    - A person can have up to two parents. Adding a third is disabled.
 4. Right-click a card (desktop) or tap its **•••** corner button for the same actions plus **Edit details**, **Centre on this person** and **Delete person**.
 5. In the add dialog, switch from **Create new person** to **Link existing person** to connect someone already in the tree — for example a second parent, a partner introduced from another branch, or a child whose card exists already. Rootline filters out choices that would be invalid (the person themselves, a current partner, an ancestor/descendant or someone who already has two parents).
-6. Edit anything in the inspector: names, gender (female, male, non-binary, unknown), living/deceased status, dates, places, occupation, notes and photo. Marking someone living again clears death details.
+6. Edit anything in the inspector: names, sex (female or male), living/deceased status, dates, places, occupation, notes and photo. Marking someone living again clears death details.
 7. In the inspector’s relationship sections you can open a relative, **Unlink** a partner or child, or **Delete person**. Deleting a partner keeps the children attached to the remaining parent; unlinking a child keeps the child in the tree without parents.
 
 The canvas pans by dragging and zooms with the mouse wheel, trackpad, pinch gesture or the bottom-left controls. `Fit` returns to the whole tree; `100%` returns to actual size around the selection. The minimap in the bottom-right corner shows where you are in a large tree.
@@ -115,7 +115,7 @@ The library is the page at `/`. Each card shows an auto-generated preview, peopl
 
 - **••• → Rename / Duplicate / Delete** manage projects. Duplicates are fully independent and named `(copy)`, `(copy 2)` and so on.
 - **••• → Export backup (.json)** downloads the complete project file. **Import `.json` backup** on the library page loads such a file as a new project through full schema validation. Imported files never overwrite an existing tree and get fresh IDs and revision 1.
-- On disk, each project is `DATA_DIR/<project-id>.json`, written atomically. To move everything, copy the `DATA_DIR` folder while the server is stopped, or copy files into `DATA_DIR` while it is stopped.
+- On disk, each project is `DATA_DIR/<project-id>.json`, written atomically. Before every save, rename or delete the server copies the previous revision to `DATA_DIR/.backups/<project-id>/rev-<n>-<timestamp>.json` (the newest 20 are kept), so you can restore an earlier version by copying a backup file back into `DATA_DIR` with a new name/id or importing it from the library. To move everything, copy the `DATA_DIR` folder while the server is stopped, or copy files into `DATA_DIR` while it is stopped.
 - Projects are intentionally plain JSON: names, people and unions are easy to archive or inspect. Limits per tree are generous: up to 3,000 people, 4,000 unions and 1.5 MB of photo data per person.
 
 ### Exporting images and PDFs
@@ -124,11 +124,11 @@ Press **Export** in the top bar (enabled once the tree has at least one person):
 
 | Format | What you get |
 | --- | --- |
-| **PNG image** | A raster of the entire tree at 1×, 2× or 3×. The demo (35 people) at 2× is 8,782 × 2,040 px. Warm paper background, ideal for sharing, slides or printing. |
-| **PDF poster** | One large landscape or portrait page containing the whole tree at about 150 DPI. The demo poster is 58.5 × 13.6 in. Print it with “fit to page” for A4/Letter or send the single page to a poster printer. |
-| **SVG vector** | Resolution-independent output with embedded fonts and photos. Opens in browsers, Inkscape, Illustrator, Affinity and Figma; useful for very large trees or further editing. |
+| **PNG image** | A raster of the entire tree at 1×, 2× or 3×. The compact 35-person demo at 2× is 5,368 × 2,472 px. Warm paper background, ideal for sharing, slides or printing. |
+| **PDF poster** | One large landscape or portrait page containing the whole tree at about 150 DPI. The demo poster is 35.8 × 16.5 in. Print it with “fit to page” for A4/Letter or send the single page to a poster printer. |
+| **SVG vector** | Resolution-independent output with embedded fonts and photos (the demo is 2,684 × 1,236 units). Opens in browsers, Inkscape, Illustrator, Affinity and Figma; useful for very large trees or further editing. |
 
-**Poster framing** adds the family name, a small legend (living / deceased / female / male / non-binary), the export date and a footer to any format; switch it off for a bare tree with just the paper background.
+**Poster framing** adds the family name, a small legend (living / deceased / female / male), the export date and a footer to any format; switch it off for a bare tree with just the paper background.
 
 Every export is rendered locally in your browser from the same SVG renderer used by the editor, so what you see is what you get. The export dialog shows the actual pixel or page size for the current tree before you start. If a very large tree would exceed the browser’s safe raster size, Rootline automatically reduces the effective scale (shown in the dialog) rather than failing; SVG is unlimited. iPhone/iPad have a smaller canvas limit and the dialog tells you when that applies.
 
@@ -188,9 +188,9 @@ src/
     types.ts       Person, Union, FamilyProject, summaries
     ops.ts         all edits (add/link/update/delete/unlink) with cycle & co-parent checks
     validate.ts    strict project validation & normalisation for API and imports
-    generations.ts union-find generation groups + longest-path layering
-    layout.ts      deterministic card placement (FISTA row solver) and connector geometry
-    render.ts      single SVG renderer: editor cards, generations, poster chrome
+    generations.ts union-find partner groups + longest-path generation levels
+    layout.ts      centered shelf packing, orthogonal A* connector router, crossing bridges
+    render.ts      single SVG renderer: editor cards, connectors, poster chrome
     exportPlan.ts  pixel/page dimensions, DPI, raster limits and adjustment
     demo.ts        the 35-person Marchetti–Novák demo family
   components/      TreeCanvas, Inspector, AddRelationModal, ExportModal, SearchBox, MiniPreview, dialogs…
@@ -201,14 +201,14 @@ server/
   store.ts         atomic JSON files in DATA_DIR, optimistic concurrency via revision
 tests/
   unit/            ops, generations, layout invariants, renderer, validation, dates, export plans
-  server/          API contract, conflicts, import, path-safety, damaged-file handling
+  server/          API contract, conflicts, rolling backups, import, path-safety, damaged-file handling
   e2e/             Playwright flows: build/edit/save/reload, library lifecycle, exports, conflicts
 ```
 
 A few design decisions that matter:
 
-- **Layout is computed, not dragged.** People joined by a partner union form a generation group; parent→child edges form a DAG whose longest path fixes each group’s generation. Within a row, cards are grouped into blocks (two partners sit side by side with a fixed gap) and a projected-gradient solver (FISTA) moves the blocks to satisfy no-overlap constraints while keeping each union’s anchor as close as possible to the mean position of its children. When two parent couples cannot both sit centred above a married couple, they flank the couple symmetrically instead of overlapping — a common real genealogy case.
-- **Marriage lines and child drops.** Married partners who sit side by side are joined by a horizontal line between the facing card edges at mid-height. When they have children, a single vertical stem drops from the exact middle of that line to the children’s shared bar, then lines descend to each child. Couples without children show just the marriage line. A single-parent family (or a non-adjacent partner in a three-partner block) falls back to drops from the card bottom, so every relationship stays readable. Connector buses get lanes so lines rarely cross.
+- **Compact centered shelves, not one endless row.** People joined by a partner union form a rigid block (partners sit side by side with a fixed gap). Parent→child edges form a DAG; the longest path from a root fixes each block's true generation level, and a least-squares pass over partner groups keeps every spouse on their own family's correct level even when ages or record depths differ. Within a generation, blocks are ordered by barycentre sweeps to keep branches together, then wrapped into shelves no wider than about 2,600 px. Every shelf is centred on the same vertical axis, so a large tree becomes a balanced poster instead of growing horizontally. The demo (35 people, 4 generations) is 2,684 × 1,046 px.
+- **Marriage lines, child drops and crossing bridges.** Married partners who sit side by side are joined by a horizontal line between the facing card edges at mid-height. When they have children, a single vertical stem drops from the exact middle of that line, then an orthogonal A* router carries each branch around the cards (with a 12 px clearance, bend and line-overlap penalties) and drops into every child's card top; couples without children show just the marriage line. When two connectors have to cross, the horizontal run jumps over the vertical one with a small semicircular bridge, so it is always clear which line continues where. A single-parent family or a non-adjacent partner in a multi-partner block uses a clean fallback drop from the parent side.
 - **Everything is deterministic**, so refreshes and exports never reshuffle the tree or its connectors.
 - **One renderer for editor and export.** `renderTreeSvg` and `renderExportSvg` build the same cards from the layout. The editor adds invisible hit areas, selection ring and ••• menu; export swaps those for poster framing and embeds the same web fonts.
 - **Optimistic concurrency on the server.** Every project has a `revision`; `PUT /api/projects/:id` requires `baseRevision` and returns `409` with the current server copy when stale. The UI turns that into the three-way conflict dialog. Writes use a temporary file + rename so a crash cannot leave a half-written tree.
