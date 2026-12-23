@@ -26,8 +26,15 @@ const ROUTE_CLEARANCE = 12;
 const TURN_PENALTY = 26;
 const OVERLAP_PENALTY = 2400;
 const HOP_RADIUS = 7;
-/** Iterations of accelerated projected gradient for horizontal block placement. */
-const X_SOLVER_ITERATIONS = 1200;
+/** Total accelerated projected-gradient iterations for horizontal block placement. */
+const X_SOLVER_ITERATIONS = 1500;
+/**
+ * Soft distance limit (px). Parent↔child pulls inside this distance stay quadratic, keeping
+ * tight family clusters tightly packed. Longer pulls become linear (Huber loss) so one
+ * far-flung marriage cannot drag a parent away from the relatives sitting next to it.
+ */
+const LOCAL_EDGE_SOFT_LIMIT = 360;
+const X_SOLVER_OUTER_ROUNDS = 5;
 
 /* ───────────────────────────── public layout types ─────────────────────────── */
 
@@ -609,9 +616,11 @@ function isotonicNondecreasing(values: number[]): number[] {
  * Each row has a fixed left-to-right block order. Adjacent blocks must keep
  * `(widthA + widthB) / 2 + BLOCK_GAP` between their centres; that feasible set is projected
  * exactly with isotonic regression after subtracting cumulative offsets. Inside that set we
- * minimise the weighted sum of squared parent↔child centre differences, so parents settle over
- * their children, siblings pack side by side, and both parent couples of a marriage pull the
- * shared child into the middle. FISTA (accelerated projected gradient) solves it deterministically.
+ * keep tight parent↔child clusters together: local links pull quadratically while very long
+ * links pull only linearly (Huber-style, via IRLS), so the layout does not force every family
+ * into a compromise centre between distant branches. Siblings still pack side by side, and the
+ * solver allows arbitrary empty space between unrelated clusters. FISTA (accelerated projected
+ * gradient) solves each weighted round deterministically.
  */
 function solveBlockCenters(
   blocks: Map<string, Block>,
@@ -661,37 +670,53 @@ function solveBlockCenters(
     return out;
   };
 
-  const incident = new Map<string, number>();
-  for (const edge of edges) {
-    incident.set(edge.a, (incident.get(edge.a) ?? 0) + edge.w);
-    incident.set(edge.b, (incident.get(edge.b) ?? 0) + edge.w);
-  }
-  let maxDegree = 0;
-  for (const degree of incident.values()) maxDegree = Math.max(maxDegree, degree);
-  const step = 1 / Math.max(1e-6, 2 * maxDegree);
-
   let current = projectAll(x);
-  let y = new Map(current);
-  let t = 1;
-  for (let iteration = 0; iteration < X_SOLVER_ITERATIONS; iteration += 1) {
-    const gradient = new Map<string, number>();
-    for (const edge of edges) {
-      const diff = (y.get(edge.a) ?? 0) - (y.get(edge.b) ?? 0);
-      gradient.set(edge.a, (gradient.get(edge.a) ?? 0) + edge.w * diff);
-      gradient.set(edge.b, (gradient.get(edge.b) ?? 0) - edge.w * diff);
+  const innerIterations = Math.max(1, Math.round(X_SOLVER_ITERATIONS / X_SOLVER_OUTER_ROUNDS));
+
+  // Iteratively reweighted least squares for a Huber-style objective: short family links keep
+  // their full quadratic pull, while links already longer than LOCAL_EDGE_SOFT_LIMIT pull
+  // linearly. Tight clusters therefore stay together and the layout does not centre itself
+  // between distant branches; an outlier branch keeps one long link, everyone else stays near.
+  for (let round = 0; round < X_SOLVER_OUTER_ROUNDS; round += 1) {
+    const effectiveEdges =
+      round === 0
+        ? edges
+        : edges.map((edge) => {
+            const distance = Math.abs((current.get(edge.a) ?? 0) - (current.get(edge.b) ?? 0));
+            if (distance <= LOCAL_EDGE_SOFT_LIMIT) return edge;
+            return { ...edge, w: (edge.w * LOCAL_EDGE_SOFT_LIMIT) / distance };
+          });
+    const incident = new Map<string, number>();
+    for (const edge of effectiveEdges) {
+      incident.set(edge.a, (incident.get(edge.a) ?? 0) + edge.w);
+      incident.set(edge.b, (incident.get(edge.b) ?? 0) + edge.w);
     }
-    const next = new Map<string, number>();
-    for (const [id, value] of y) next.set(id, value - step * (gradient.get(id) ?? 0));
-    const projected = projectAll(next);
-    const tNext = (1 + Math.sqrt(1 + 4 * t * t)) / 2;
-    const momentum = (t - 1) / tNext;
-    const yNext = new Map<string, number>();
-    for (const [id, value] of projected) {
-      yNext.set(id, value + momentum * (value - (current.get(id) ?? 0)));
+    let maxDegree = 0;
+    for (const degree of incident.values()) maxDegree = Math.max(maxDegree, degree);
+    const step = 1 / Math.max(1e-6, 2 * maxDegree);
+
+    let y = new Map(current);
+    let t = 1;
+    for (let iteration = 0; iteration < innerIterations; iteration += 1) {
+      const gradient = new Map<string, number>();
+      for (const edge of effectiveEdges) {
+        const diff = (y.get(edge.a) ?? 0) - (y.get(edge.b) ?? 0);
+        gradient.set(edge.a, (gradient.get(edge.a) ?? 0) + edge.w * diff);
+        gradient.set(edge.b, (gradient.get(edge.b) ?? 0) - edge.w * diff);
+      }
+      const next = new Map<string, number>();
+      for (const [id, value] of y) next.set(id, value - step * (gradient.get(id) ?? 0));
+      const projected = projectAll(next);
+      const tNext = (1 + Math.sqrt(1 + 4 * t * t)) / 2;
+      const momentum = (t - 1) / tNext;
+      const yNext = new Map<string, number>();
+      for (const [id, value] of projected) {
+        yNext.set(id, value + momentum * (value - (current.get(id) ?? 0)));
+      }
+      current = projected;
+      y = yNext;
+      t = tNext;
     }
-    current = projected;
-    y = yNext;
-    t = tNext;
   }
   return current;
 }

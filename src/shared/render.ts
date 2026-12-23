@@ -110,6 +110,12 @@ const TREE_STYLE = `
 .rl-subtitle{font-family:${SANS};font-weight:500;font-size:13px;fill:#6B6F66}
 .rl-legend{font-family:${SANS};font-weight:600;font-size:11.5px;fill:#4F5A54}
 .rl-footer{font-family:${SANS};font-weight:600;font-size:11px;fill:#8A7E6C}
+.rl-union{pointer-events:none;transition:stroke .15s ease,stroke-width .15s ease}
+.rl-union-hit{stroke:transparent;stroke-width:16;fill:none;pointer-events:stroke;cursor:pointer}
+.rl-union-hit:hover ~ .rl-union{stroke:#B5854B;stroke-width:2.6}
+.rl-union--selected{stroke:#B5854B;stroke-width:3.2}
+.rl-union-halo{stroke:#FFF8E8;stroke-width:7;stroke-opacity:.9;fill:none;pointer-events:none}
+.rl-link-end-ring{pointer-events:none}
 `;
 
 function treeDefs(prefix: string, people: Person[]): string {
@@ -135,9 +141,15 @@ function treeDefs(prefix: string, people: Person[]): string {
 
 /* ───────────────────────────── connectors ──────────────────────────────────── */
 
-function renderUnion(union: LayoutUnion): string {
+function renderUnion(union: LayoutUnion, interactive: boolean, selectedUnionId: string | null): string {
   if (!union.connectorPath) return '';
-  return `<path class="rl-union" data-union-id="${escapeXml(union.id)}" d="${union.connectorPath}"/>`;
+  const selected = interactive && selectedUnionId === union.id;
+  const hit = interactive
+    ? `<path class="rl-union-hit" data-union-id="${escapeXml(union.id)}" d="${union.connectorPath}"/>`
+    : '';
+  const halo = selected ? `<path class="rl-union-halo" d="${union.connectorPath}"/>` : '';
+  const className = `rl-union${selected ? ' rl-union--selected' : ''}`;
+  return `${hit}${halo}<path class="${className}" data-union-id="${escapeXml(union.id)}" d="${union.connectorPath}"/>`;
 }
 
 /* ───────────────────────────── markers ─────────────────────────────────────── */
@@ -148,6 +160,7 @@ function renderUnion(union: LayoutUnion): string {
 interface CardOptions {
   interactive: boolean;
   selected: boolean;
+  linkEndpoint: boolean;
   prefix: string;
   clipIndex: number;
   maxTextWidth: number;
@@ -176,6 +189,9 @@ function renderCard(person: Person, layoutPerson: LayoutPerson, options: CardOpt
   const selectedRing = options.selected
     ? `<rect class="rl-select-ring" x="-5.5" y="-5.5" width="${CARD_W + 11}" height="${CARD_H + 11}" rx="22.5" fill="none" stroke="#1F3D34" stroke-width="2.4"/>`
     : '';
+  const linkEndpointRing = options.linkEndpoint
+    ? `<rect class="rl-link-end-ring" x="-4" y="-4" width="${CARD_W + 8}" height="${CARD_H + 8}" rx="21" fill="none" stroke="#B5854B" stroke-width="2.4"/>`
+    : '';
 
   const menu = options.interactive
     ? `<g class="rl-quick-menu" data-action="menu" data-person-id="${escapeXml(person.id)}">
@@ -193,6 +209,7 @@ function renderCard(person: Person, layoutPerson: LayoutPerson, options: CardOpt
   return `
   <g class="${classes.join(' ')}" data-person-id="${escapeXml(person.id)}" transform="translate(${layoutPerson.x.toFixed(2)} ${layoutPerson.y.toFixed(2)})">
     <title>${escapeXml(title)}</title>
+    ${linkEndpointRing}
     ${selectedRing}
     <rect class="rl-card" width="${CARD_W}" height="${CARD_H}" rx="18" fill="url(#${options.prefix}-card-${person.deceased ? 'deceased' : 'living'})" stroke="${status.border}" stroke-width="1" filter="url(#${options.prefix}-shadow)"/>
     <rect x="2" y="22" width="4.5" height="52" rx="2.25" fill="${status.main}"/>
@@ -210,9 +227,11 @@ function renderCard(person: Person, layoutPerson: LayoutPerson, options: CardOpt
 /* ───────────────────────────── tree parts ──────────────────────────────────── */
 
 export interface TreeRenderOptions {
-  /** Adds the little ••• quick-action button to cards (app only). */
+  /** Adds the little ••• quick-action button to cards and clickable connector hit areas (app only). */
   interactive?: boolean;
   selectedId?: string | null;
+  /** Highlights one connector and rings the cards at both ends of that relationship. */
+  selectedUnionId?: string | null;
   idPrefix?: string;
 }
 
@@ -229,7 +248,16 @@ function renderTreeParts(project: FamilyProject, layout: FamilyLayout, options: 
   const clipIndex = new Map(project.people.map((p, i) => [p.id, i]));
   const maxTextWidth = interactive ? 124 : 136;
 
-  const connectors = layout.unions.map(renderUnion).join('');
+  const selectedUnion = interactive && options.selectedUnionId
+    ? layout.unions.find((union) => union.id === options.selectedUnionId)
+    : undefined;
+  const selectedUnionId = interactive ? (selectedUnion?.id ?? null) : null;
+  const linkEndpoints = new Set<string>();
+  if (selectedUnion) {
+    for (const id of selectedUnion.partners) linkEndpoints.add(id);
+    for (const id of selectedUnion.children) linkEndpoints.add(id);
+  }
+  const connectors = layout.unions.map((union) => renderUnion(union, interactive, selectedUnionId)).join('');
   const cards = [...layout.people.values()]
     .map((lp) => {
       const person = byId.get(lp.id);
@@ -237,6 +265,7 @@ function renderTreeParts(project: FamilyProject, layout: FamilyLayout, options: 
       return renderCard(person, lp, {
         interactive,
         selected: options.selectedId === person.id,
+        linkEndpoint: linkEndpoints.has(person.id),
         prefix,
         clipIndex: clipIndex.get(person.id) ?? 0,
         maxTextWidth,

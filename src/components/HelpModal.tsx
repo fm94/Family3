@@ -14,7 +14,7 @@ const TIPS: Array<{ icon: IconName; title: string; body: string }> = [
   {
     icon: 'sprout',
     title: 'Let the layout do the work',
-    body: 'Each generation gets its own row, with parents centered above their children, siblings side by side in the order you entered them, and partners next to each other. The diagram grows horizontally when a family is wide — that is intentional, because it keeps every relationship easy to follow. Where two connector lines cross, a small bridge makes the crossing clear. Nothing is ever dragged into place by hand.',
+    body: 'Each generation gets its own row, with siblings side by side in the order you entered them and partners next to each other. Tight families stay packed around their local centre instead of being pulled toward distant branches, so separate clusters can be separated by empty space rather than stretching every link. Long links remain only where a relationship truly spans far-apart branches. The diagram grows horizontally as needed. Click any connecting line to highlight that connection and the people at both ends, with a summary chip at the bottom; click the background, press Esc, or select a card to clear it. Where two connector lines cross, a small bridge makes the crossing clear. Nothing is ever dragged into place by hand.',
   },
   {
     icon: 'save',
@@ -35,7 +35,7 @@ const SHORTCUTS: Array<[string, string]> = [
   ['F', 'Fit the whole tree on screen'],
   ['+ / −', 'Zoom in / out'],
   ['?', 'Open this guide'],
-  ['Esc', 'Close a dialog, menu or the details panel'],
+  ['Esc', 'Close a dialog/menu, clear a link highlight, or close the details panel'],
 ];
 
 export function HelpModal({ onClose }: HelpModalProps) {

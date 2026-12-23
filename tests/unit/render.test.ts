@@ -104,6 +104,44 @@ describe('SVG rendering', () => {
     expect(countUnions).toBe(1);
   });
 
+  it('adds clickable link hit areas in the editor and highlights a selected connection', () => {
+    const selectedUnion = layout.unions.find(
+      (union) => union.children.length > 0 && union.marriage !== null,
+    );
+    expect(selectedUnion).toBeDefined();
+    const unionId = selectedUnion!.id;
+
+    const editor = renderTreeSvg(demo, layout, { interactive: true });
+    expect(countMatches(editor, /class="rl-union-hit"/g)).toBe(layout.unions.length);
+    expect(editor).toContain(`class="rl-union-hit" data-union-id="${unionId}"`);
+
+    const highlighted = renderTreeSvg(demo, layout, {
+      interactive: true,
+      selectedUnionId: unionId,
+    });
+    expect(countMatches(highlighted, /rl-union--selected/g)).toBe(2); // style rule + one path
+    expect(highlighted).toContain(`class="rl-union rl-union--selected" data-union-id="${unionId}"`);
+    expect(highlighted).toContain('class="rl-union-halo"');
+    const endpoints = new Set([...selectedUnion!.partners, ...selectedUnion!.children]);
+    expect(countMatches(highlighted, /class="rl-link-end-ring"/g)).toBe(endpoints.size);
+
+    const clean = renderTreeSvg(demo, layout, {
+      interactive: false,
+      selectedUnionId: unionId,
+    });
+    expect(clean).not.toContain('class="rl-union-hit"');
+    expect(clean).not.toContain('class="rl-union rl-union--selected"');
+    expect(clean).not.toContain('class="rl-link-end-ring"');
+
+    const exported = renderExportSvg(demo, layout, {
+      includeChrome: true,
+      exportedAt: new Date(2026, 11, 22),
+    });
+    expect(exported.svg).not.toContain('class="rl-union-hit"');
+    expect(exported.svg).not.toContain('class="rl-union rl-union--selected"');
+    expect(exported.svg).not.toContain('class="rl-link-end-ring"');
+  });
+
   it('is deterministic', () => {
     const a = renderTreeSvg(demo, layout, { interactive: true, selectedId: 'demo_marco' });
     const b = renderTreeSvg(demo, layout, { interactive: true, selectedId: 'demo_marco' });

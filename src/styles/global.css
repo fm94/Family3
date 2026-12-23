@@ -3319,6 +3319,69 @@ p {
   backdrop-filter: blur(6px);
 }
 
+.link-chip {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  z-index: 16;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: min(560px, calc(100% - 280px));
+  padding: 7px 8px 7px 14px;
+  border: 1px solid #d9c7aa;
+  border-radius: 999px;
+  background: rgba(255, 253, 248, 0.97);
+  box-shadow: 0 10px 28px rgba(42, 34, 24, 0.14);
+  color: var(--ink);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.link-chip-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #b5854b;
+  box-shadow: 0 0 0 3px rgba(181, 133, 75, 0.18);
+}
+
+.link-chip-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.link-chip-text strong {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.link-chip-text span {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.link-chip-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+}
+
 .canvas-empty {
   position: absolute;
   inset: 0;
@@ -4954,6 +5017,13 @@ p {
   .modal-panel {
     max-height: calc(100vh - 28px);
     max-height: calc(100dvh - 28px);
+  }
+}
+
+@media (max-width: 700px) {
+  .link-chip {
+    bottom: 78px;
+    max-width: calc(100% - 24px);
   }
 }
 

@@ -39,6 +39,7 @@ interface TreeCanvasProps {
   /** Right-side panel width to respect when fitting or centring (desktop). */
   fitRightInset?: number;
   onSelect: (personId: string, source: 'canvas') => void;
+  onSelectUnion: (unionId: string) => void;
   onOpenMenu: (personId: string, anchor: { x: number; y: number }) => void;
   onBackgroundClick: () => void;
   onDoubleClickPerson?: (personId: string) => void;
@@ -178,7 +179,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 export const TreeCanvas = forwardRef<TreeCanvasHandle, TreeCanvasProps>(function TreeCanvas(
-  { project, layout, svg, selectedId, fitRightInset = 0, onSelect, onOpenMenu, onBackgroundClick, onDoubleClickPerson },
+  { project, layout, svg, selectedId, fitRightInset = 0, onSelect, onSelectUnion, onOpenMenu, onBackgroundClick, onDoubleClickPerson },
   ref,
 ) {
   void selectedId;
@@ -517,6 +518,12 @@ export const TreeCanvas = forwardRef<TreeCanvasHandle, TreeCanvasProps>(function
       const id = menuButton.getAttribute('data-person-id');
       const rect = menuButton.getBoundingClientRect();
       if (id) onOpenMenu(id, { x: rect.right - 4, y: rect.bottom + 2 });
+      return;
+    }
+    const unionElement = target.closest?.('[data-union-id]');
+    if (unionElement) {
+      const id = unionElement.getAttribute('data-union-id');
+      if (id) onSelectUnion(id);
       return;
     }
     const node = target.closest?.('[data-person-id]');

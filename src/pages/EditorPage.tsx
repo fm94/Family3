@@ -243,6 +243,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
 
   const treeRef = useRef<TreeCanvasHandle>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedUnionId, setSelectedUnionId] = useState<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selectedId;
 
@@ -257,11 +258,36 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const layout: FamilyLayout = useMemo(() => buildLayout(project), [topologyKey]);
   const svg = useMemo(
-    () => (layout.empty ? '' : renderTreeSvg(project, layout, { interactive: true, selectedId })),
-    [project, layout, selectedId],
+    () =>
+      layout.empty
+        ? ''
+        : renderTreeSvg(project, layout, { interactive: true, selectedId, selectedUnionId }),
+    [project, layout, selectedId, selectedUnionId],
   );
 
   const selectedPerson = selectedId ? project.people.find((person) => person.id === selectedId) ?? null : null;
+  const selectedLink = useMemo(() => {
+    if (!selectedUnionId) return null;
+    const union = layout.unions.find((item) => item.id === selectedUnionId);
+    if (!union) return null;
+    const nameOf = (id: string) => {
+      const person = project.people.find((item) => item.id === id);
+      return person ? displayName(person) : 'Unknown';
+    };
+    const partners = union.partners.map(nameOf);
+    const children = union.children.map(nameOf);
+    const shown = children.slice(0, 3);
+    const more = children.length - shown.length;
+    return {
+      title: partners.join(' & '),
+      detail:
+        children.length === 0
+          ? 'Partners'
+          : `Parent of ${shown.join(', ')}${more > 0 ? ` +${more} more` : ''}`,
+    };
+  }, [layout, project.people, selectedUnionId]);
+  const selectedLinkRef = useRef<typeof selectedLink>(null);
+  selectedLinkRef.current = selectedLink;
   const menuPerson = menu ? project.people.find((person) => person.id === menu.personId) ?? null : null;
   const fitRightInset = isDesktop && selectedPerson ? PANEL_INSET : 0;
 
@@ -273,8 +299,9 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
   /* Keep selection/menu valid after undo, delete, or loading another version. */
   useEffect(() => {
     if (selectedId && !project.people.some((person) => person.id === selectedId)) setSelectedId(null);
+    if (selectedUnionId && !layout.unions.some((union) => union.id === selectedUnionId)) setSelectedUnionId(null);
     if (menu && !project.people.some((person) => person.id === menu.personId)) setMenu(null);
-  }, [project.people, selectedId, menu]);
+  }, [project.people, selectedId, selectedUnionId, layout, menu]);
 
   /* Execute focus requests once the new layout has rendered. */
   useEffect(() => {
@@ -314,6 +341,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
   const selectPerson = useCallback(
     (personId: string, options: { center?: boolean; zoom?: number; animate?: boolean } = {}) => {
       setMenu(null);
+      setSelectedUnionId(null);
       setSelectedId(personId);
       if (options.center) {
         setFocusRequest({
@@ -379,6 +407,14 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
   const handleBackgroundClick = useCallback(() => {
     setMenu(null);
     setSelectedId(null);
+    setSelectedUnionId(null);
+  }, []);
+
+  const handleUnionSelect = useCallback((unionId: string) => {
+    setMenu(null);
+    setSearchOpen(false);
+    setSelectedId(null);
+    setSelectedUnionId(unionId);
   }, []);
 
   const openAdd = useCallback((addKind: AddKind, anchorId?: string) => {
@@ -396,6 +432,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
       setSearchOpen(false);
       const currentZoom = treeRef.current?.getZoom() ?? 1;
       const zoom = currentZoom < 0.9 ? 0.95 : Math.min(currentZoom, 1.25);
+      setSelectedUnionId(null);
       setSelectedId(personId);
       setFocusRequest({ personId, zoom, animate: true, nonce: Date.now() + Math.random() });
       showToast(message, { tone: 'success' });
@@ -615,6 +652,14 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
         return;
       }
       if (typing || mod || event.altKey) return;
+      if (key === 'escape') {
+        if (selectedLinkRef.current || selectedIdRef.current) {
+          setMenu(null);
+          setSelectedId(null);
+          setSelectedUnionId(null);
+        }
+        return;
+      }
       if (key === 'f') {
         event.preventDefault();
         treeRef.current?.fit({ rightInset: fitRightInset, animate: true });
@@ -845,6 +890,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
           selectedId={selectedId}
           fitRightInset={fitRightInset}
           onSelect={handleCanvasSelect}
+          onSelectUnion={handleUnionSelect}
           onOpenMenu={handleOpenMenu}
           onBackgroundClick={handleBackgroundClick}
           onDoubleClickPerson={handleDoubleClickPerson}
@@ -889,10 +935,29 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
               </span>
             </div>
 
-            {isDesktop && !selectedPerson && (
+            {isDesktop && !selectedPerson && !selectedLink && (
               <div className="canvas-hint" aria-hidden="true">
                 <Icon name="info" size={14} />
                 Right-click a card for actions · Drag to pan · Scroll to zoom
+              </div>
+            )}
+
+            {selectedLink && (
+              <div className="link-chip" role="status" aria-live="polite">
+                <span className="link-chip-dot" aria-hidden="true" />
+                <span className="link-chip-text">
+                  <strong>{selectedLink.title}</strong>
+                  <span>{selectedLink.detail}</span>
+                </span>
+                <button
+                  type="button"
+                  className="icon-btn link-chip-close"
+                  aria-label="Clear highlighted connection"
+                  title="Clear highlighted connection (Esc)"
+                  onClick={() => setSelectedUnionId(null)}
+                >
+                  <Icon name="x" size={15} />
+                </button>
               </div>
             )}
           </>

@@ -99,6 +99,34 @@ function projectCard(page: Page, name: string) {
   });
 }
 
+async function clickVisibleUnion(page: Page, excludeId: string | null = null): Promise<string> {
+  const target = await page.evaluate((exclude) => {
+    const paths = Array.from(document.querySelectorAll<SVGPathElement>('.rl-union-hit[data-union-id]'));
+    for (const path of paths) {
+      const id = path.getAttribute('data-union-id');
+      if (!id || id === exclude) continue;
+      const total = path.getTotalLength();
+      const ctm = path.getScreenCTM();
+      if (!total || !ctm) continue;
+      for (const fraction of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+        const point = path.getPointAtLength(total * fraction);
+        const screen = new DOMPoint(point.x, point.y).matrixTransform(ctm);
+        if (screen.x < 60 || screen.x > window.innerWidth - 60) continue;
+        if (screen.y < 110 || screen.y > window.innerHeight - 100) continue;
+        const top = document.elementFromPoint(screen.x, screen.y);
+        if (top === path || (top instanceof Element && top.getAttribute('data-union-id') === id)) {
+          return { id, x: screen.x, y: screen.y };
+        }
+      }
+    }
+    return null;
+  }, excludeId);
+  expect(target, 'expected a visible connector hit area inside the canvas').not.toBeNull();
+  const point = target as NonNullable<typeof target>;
+  await page.mouse.click(point.x, point.y);
+  return point.id;
+}
+
 async function openProjectFromLibrary(page: Page, name: string): Promise<void> {
   await page.goto('/', { waitUntil: 'networkidle' });
   const card = projectCard(page, name);
@@ -353,6 +381,60 @@ test('protects concurrent edits with the save-conflict dialog', async ({ page, c
   await secondPage.close();
 });
 
+test('selects a relationship link, highlights its whole path, and clears it again', async ({ page, request }, testInfo) => {
+  test.skip(testInfo.project.name === 'mobile', 'Fine pointer link targeting is exercised on desktop.');
+
+  const name = uniqueName('E2E Link');
+  const project = await apiCreate(request, { template: 'demo', name });
+  await page.goto(`/project/${project.id}`, { waitUntil: 'networkidle' });
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+
+  const unionId = await clickVisibleUnion(page);
+  await expect(page.locator(`.rl-union--selected[data-union-id="${unionId}"]`)).toHaveCount(1);
+  await expect(page.locator('.rl-union-halo')).toHaveCount(1);
+  await expect(page.locator('.rl-link-end-ring').first()).toBeVisible();
+  const chip = page.locator('.link-chip');
+  await expect(chip).toBeVisible();
+  await expect(chip.locator('.link-chip-text strong')).not.toBeEmpty();
+  await expect(chip.locator('.link-chip-text span')).not.toBeEmpty();
+  await expect(page.locator('.inspector')).toHaveCount(0);
+
+  // Another link replaces the highlight.
+  const secondId = await clickVisibleUnion(page, unionId);
+  await expect(page.locator(`.rl-union--selected[data-union-id="${secondId}"]`)).toHaveCount(1);
+  await expect(page.locator('.rl-union--selected')).toHaveCount(1);
+
+  // Escape clears the link selection.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.rl-union--selected')).toHaveCount(0);
+  await expect(chip).toHaveCount(0);
+
+  // The chip's close button also clears it.
+  await clickVisibleUnion(page);
+  await expect(chip).toBeVisible();
+  await chip.locator('.link-chip-close').click();
+  await expect(chip).toHaveCount(0);
+  await expect(page.locator('.rl-union--selected')).toHaveCount(0);
+
+  // Selecting a person closes the link highlight and opens the inspector.
+  await clickVisibleUnion(page);
+  await expect(chip).toBeVisible();
+  const visiblePersonId = await page.locator('.rl-node[data-person-id]').evaluateAll((elements) => {
+    for (const element of elements) {
+      const rect = element.getBoundingClientRect();
+      if (rect.left > 20 && rect.right < window.innerWidth - 20 && rect.top > 90 && rect.bottom < window.innerHeight - 90) {
+        return element.getAttribute('data-person-id');
+      }
+    }
+    return null;
+  });
+  expect(visiblePersonId).not.toBeNull();
+  await page.locator(`.rl-node[data-person-id="${visiblePersonId}"]`).click();
+  await expect(page.locator('.rl-union--selected')).toHaveCount(0);
+  await expect(chip).toHaveCount(0);
+  await expect(page.locator('.inspector')).toBeVisible();
+});
+
 test('exports a print-ready PNG, a one-page PDF poster and an SVG vector file', async ({ page, request }, testInfo) => {
   test.skip(testInfo.project.name === 'mobile', 'Full-size downloads are exercised on desktop.');
 
@@ -430,6 +512,8 @@ test('exports a print-ready PNG, a one-page PDF poster and an SVG vector file', 
   expect(svgText).toContain('Drawn with Rootline');
   expect(svgText).not.toContain('rl-quick-menu');
   expect(svgText).not.toContain('rl-select-ring');
+  expect(svgText).not.toContain('class="rl-union-hit"');
+  expect(svgText).not.toContain('class="rl-union rl-union--selected"');
   expect((svgText.match(/class="rl-node /g) ?? []).length).toBe(35);
   const svgWidth = Number(/<svg[^>]*\swidth="([\d.]+)"/.exec(svgText)?.[1]);
   const svgHeight = Number(/<svg[^>]*\sheight="([\d.]+)"/.exec(svgText)?.[1]);
