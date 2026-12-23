@@ -387,11 +387,11 @@ test('exports a print-ready PNG, a one-page PDF poster and an SVG vector file', 
   expect(png.buffer.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
   const pngWidth = png.buffer.readUInt32BE(16);
   const pngHeight = png.buffer.readUInt32BE(20);
-  // Compact shelves mean a 2x PNG is a balanced poster, not an endlessly wide strip.
+  // Readable generation rows spread horizontally instead of wrapping families into shelves.
   expect(pngWidth).toBeGreaterThan(4000);
   expect(pngHeight).toBeGreaterThan(1800);
   expect(pngWidth / pngHeight).toBeGreaterThan(1.3);
-  expect(pngWidth / pngHeight).toBeLessThan(3);
+  expect(pngWidth / pngHeight).toBeLessThan(4.5);
   expect(png.buffer.length).toBeGreaterThan(150_000);
 
   // ── PDF ──
@@ -416,9 +416,9 @@ test('exports a print-ready PNG, a one-page PDF poster and an SVG vector file', 
   expect(pageWidth).toBeLessThanOrEqual(14_400.5);
   expect(pageHeight).toBeGreaterThan(800);
   expect(pageHeight).toBeLessThanOrEqual(14_400.5);
-  // A 2× export of the 35-person demo at ~150 DPI is a balanced landscape poster.
+  // A 2× export of the 35-person demo at ~150 DPI is a wide landscape poster.
   expect(pageWidth).toBeGreaterThan(pageHeight * 1.3);
-  expect(pageWidth).toBeLessThan(pageHeight * 3);
+  expect(pageWidth).toBeLessThan(pageHeight * 4.5);
 
   // ── SVG ──
   const svg = await downloadFormat('svg');

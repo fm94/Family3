@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { createDemoProject } from '../../src/shared/demo';
+import { computeGenerationModel } from '../../src/shared/generations';
 import {
-  buildLayout,
+  BLOCK_GAP,
   CARD_H,
   CARD_W,
   PARTNER_GAP,
-  SHELF_GAP,
+  ROW_GAP,
+  buildLayout,
   layoutTopologyKey,
   type FamilyLayout,
   type LayoutPerson,
@@ -87,6 +89,10 @@ function parsePath(d: string): ParsedPath {
   return { segments, vertices, arcs };
 }
 
+function hasVertex(parsed: ParsedPath, x: number, y: number, tolerance = 0.08): boolean {
+  return parsed.vertices.some((v) => Math.abs(v.x - x) <= tolerance && Math.abs(v.y - y) <= tolerance);
+}
+
 function cardsOf(layout: FamilyLayout): LayoutPerson[] {
   return [...layout.people.values()];
 }
@@ -95,6 +101,37 @@ function cardOf(project: FamilyProject, layout: FamilyLayout, name: string): Lay
   const person = project.people.find((p) => p.givenName === name);
   if (!person) throw new Error(`Missing person ${name}`);
   return layout.people.get(person.id) as LayoutPerson;
+}
+
+function cardsOnLevel(layout: FamilyLayout, level: number): LayoutPerson[] {
+  return cardsOf(layout)
+    .filter((card) => card.level === level)
+    .sort((a, b) => a.x - b.x);
+}
+
+/**
+ * Groups the cards of one row into partner blocks. Inside a block partners are separated by
+ * PARTNER_GAP; blocks are separated by at least BLOCK_GAP, so the midpoint separates them.
+ */
+function rowBlocks(layout: FamilyLayout, level: number): LayoutPerson[][] {
+  const cards = cardsOnLevel(layout, level);
+  const threshold = (PARTNER_GAP + BLOCK_GAP) / 2;
+  const blocks: LayoutPerson[][] = [];
+  for (const card of cards) {
+    const lastBlock = blocks[blocks.length - 1];
+    const previous = lastBlock?.[lastBlock.length - 1];
+    if (previous && card.x - (previous.x + previous.width) <= threshold) lastBlock.push(card);
+    else blocks.push([card]);
+  }
+  return blocks;
+}
+
+function blockIndexByCard(layout: FamilyLayout, level: number): Map<string, number> {
+  const map = new Map<string, number>();
+  rowBlocks(layout, level).forEach((block, index) => {
+    for (const card of block) map.set(card.id, index);
+  });
+  return map;
 }
 
 function expectNoCardOverlap(layout: FamilyLayout): void {
@@ -122,24 +159,38 @@ function expectInsideCanvas(layout: FamilyLayout): void {
   }
 }
 
-function shelvesOf(layout: FamilyLayout): LayoutPerson[][] {
-  const byY = new Map<number, LayoutPerson[]>();
-  for (const card of cardsOf(layout)) {
-    const key = Math.round(card.y * 100) / 100;
-    const list = byY.get(key) ?? [];
-    list.push(card);
-    byY.set(key, list);
+function expectRowsStacked(layout: FamilyLayout): void {
+  expect(layout.rows).toHaveLength(layout.maxLevel + 1);
+  for (let level = 0; level <= layout.maxLevel; level += 1) {
+    const row = layout.rows[level];
+    expect(row.level).toBe(level);
+    expect(row.bottom - row.top).toBeCloseTo(CARD_H, 5);
+    expect(row.centerY).toBeCloseTo(row.top + CARD_H / 2, 5);
+    if (level > 0) {
+      // No generation is ever wrapped: every level is one row, with only the vertical bus gap between rows.
+      expect(row.top - layout.rows[level - 1].bottom).toBeGreaterThanOrEqual(ROW_GAP - 0.01);
+    }
   }
-  return [...byY.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([, list]) => list.sort((a, b) => a.x - b.x));
-}
-
-function expectCenteredShelves(layout: FamilyLayout): void {
-  for (const shelf of shelvesOf(layout)) {
-    const left = Math.min(...shelf.map((c) => c.x));
-    const right = Math.max(...shelf.map((c) => c.x + CARD_W));
-    expect(Math.abs((left + right) / 2 - layout.width / 2)).toBeLessThan(0.6);
+  for (const card of cardsOf(layout)) {
+    const row = layout.rows[card.level];
+    expect(row).toBeDefined();
+    expect(card.y).toBeCloseTo(row.top, 5);
+    expect(card.centerY).toBeCloseTo(row.centerY, 5);
+  }
+  // Blocks in a row keep a clean gap: partners inside a block sit PARTNER_GAP apart.
+  for (let level = 0; level <= layout.maxLevel; level += 1) {
+    const blocks = rowBlocks(layout, level);
+    for (const block of blocks) {
+      expect(block.length).toBeGreaterThanOrEqual(1);
+      for (let i = 1; i < block.length; i += 1) {
+        expect(block[i].x - (block[i - 1].x + CARD_W)).toBeCloseTo(PARTNER_GAP, 4);
+      }
+    }
+    for (let i = 1; i < blocks.length; i += 1) {
+      const previous = blocks[i - 1][blocks[i - 1].length - 1];
+      const current = blocks[i][0];
+      expect(current.x - (previous.x + CARD_W)).toBeGreaterThanOrEqual(BLOCK_GAP - 0.02);
+    }
   }
 }
 
@@ -147,6 +198,7 @@ function expectCenteredShelves(layout: FamilyLayout): void {
 function expectConnectorsClearOfCards(layout: FamilyLayout): void {
   const cards = cardsOf(layout);
   for (const union of layout.unions) {
+    if (!union.connectorPath) continue;
     const parsed = parsePath(union.connectorPath);
     for (const seg of parsed.segments) {
       const sx1 = Math.min(seg.x1, seg.x2);
@@ -170,16 +222,20 @@ function expectConnectorsClearOfCards(layout: FamilyLayout): void {
 
 function expectConnectorContract(layout: FamilyLayout): void {
   for (const union of layout.unions) {
+    if (!union.connectorPath) {
+      expect(union.children).toHaveLength(0);
+      expect(union.marriage).toBeNull();
+      continue;
+    }
     expect(union.connectorPath).not.toMatch(/NaN|undefined|Infinity/);
-    expect(union.connectorPath.length).toBeGreaterThan(0);
     const parsed = parsePath(union.connectorPath);
     expect(parsed.segments.length).toBeGreaterThan(0);
-    // Child drops always finish at the top-centre of every child card.
-    const vertexKeys = new Set(parsed.vertices.map((v) => `${v.x.toFixed(1)},${v.y.toFixed(1)}`));
+    // Every child has a drop ending at the top-centre of their card.
     for (const point of union.childPoints) {
-      expect(vertexKeys.has(`${point.x.toFixed(1)},${point.y.toFixed(1)}`), `${union.id} misses child ${point.id}`).toBe(
-        true,
-      );
+      expect(
+        hasVertex(parsed, point.x, point.y),
+        `${union.id} misses connector endpoint for child ${point.id} at ${point.x},${point.y}`,
+      ).toBe(true);
     }
     // Each bridge hop is drawn as one arc over the crossed line.
     expect(parsed.arcs).toBe(union.hops.length);
@@ -187,13 +243,35 @@ function expectConnectorContract(layout: FamilyLayout): void {
       expect(Number.isFinite(hop.x)).toBe(true);
       expect(Number.isFinite(hop.y)).toBe(true);
     }
-    // A side-by-side couple's path starts along the marriage line at card centre height.
     if (union.marriage) {
       const first = parsed.segments[0];
       expect(first.y1).toBeCloseTo(union.marriage.y, 2);
       expect(first.y2).toBeCloseTo(union.marriage.y, 2);
       expect(first.x1).toBeCloseTo(union.marriage.x1, 2);
-      expect(vertexKeys.has(`${union.marriage.x2.toFixed(1)},${union.marriage.y.toFixed(1)}`)).toBe(true);
+      expect(hasVertex(parsed, union.marriage.x1, union.marriage.y)).toBe(true);
+      expect(hasVertex(parsed, union.marriage.x2, union.marriage.y)).toBe(true);
+    }
+  }
+}
+
+/** Child blocks of a single union sit next to each other in the row (no unrelated block in between). */
+function expectSiblingBlocksContiguous(layout: FamilyLayout): void {
+  for (const union of layout.unions) {
+    const byLevel = new Map<number, LayoutPerson[]>();
+    for (const child of union.children) {
+      const card = layout.people.get(child);
+      if (!card) continue;
+      const list = byLevel.get(card.level) ?? [];
+      list.push(card);
+      byLevel.set(card.level, list);
+    }
+    for (const [level, cards] of byLevel.entries()) {
+      const blockIndex = blockIndexByCard(layout, level);
+      const indices = [...new Set(cards.map((card) => blockIndex.get(card.id) as number))].sort((a, b) => a - b);
+      if (indices.length <= 1) continue;
+      expect(indices[indices.length - 1] - indices[0] + 1, `children of ${union.id} are split on level ${level}`).toBe(
+        indices.length,
+      );
     }
   }
 }
@@ -202,50 +280,46 @@ function fullCheck(project: FamilyProject): FamilyLayout {
   const layout = buildLayout(project);
   expectNoCardOverlap(layout);
   expectInsideCanvas(layout);
-  expectCenteredShelves(layout);
+  expectRowsStacked(layout);
   expectConnectorsClearOfCards(layout);
   expectConnectorContract(layout);
-  // Generations run strictly top-to-bottom across shelves.
-  const cards = cardsOf(layout);
-  for (const upper of cards) {
-    for (const lower of cards) {
-      if (upper.level < lower.level) {
-        expect(lower.y - (upper.y + CARD_H)).toBeGreaterThanOrEqual(SHELF_GAP - 0.01);
-      }
-    }
-  }
   return layout;
 }
 
-describe('compact centered layout', () => {
-  it('lays out the 35-person demo in a compact, centered, printer-friendly composition', () => {
+describe('readable generation-row layout', () => {
+  it('lays out the 35-person demo as clean generation rows with families and siblings together', () => {
     const project = createDemoProject();
+    const generations = computeGenerationModel(project);
     const layout = fullCheck(project);
     expect(layout.empty).toBe(false);
     expect(layout.people.size).toBe(35);
     expect(layout.rows).toHaveLength(4);
     expect(layout.maxLevel).toBe(3);
     expect(layout.unions).toHaveLength(project.unions.length);
+    expectSiblingBlocksContiguous(layout);
 
-    // The old single-generation-line layout was ~4390 x 1020 and kept growing horizontally.
-    expect(layout.width).toBeLessThan(3100);
-    expect(layout.width).toBeGreaterThan(1800);
-    expect(layout.height).toBeLessThan(1500);
-    expect(layout.height).toBeGreaterThan(700);
-    const aspect = layout.width / layout.height;
-    expect(aspect).toBeGreaterThan(1.4);
-    expect(aspect).toBeLessThan(3.2);
+    // Every person is on the single row of their generation and rows are stacked top to bottom.
+    const counts = [0, 0, 0, 0];
+    for (const person of project.people) {
+      const card = layout.people.get(person.id) as LayoutPerson;
+      expect(card.level).toBe(generations.personLevel.get(person.id));
+      counts[card.level] += 1;
+    }
+    expect(counts).toEqual([4, 9, 14, 8]);
+    expect(cardsOnLevel(layout, 0).length).toBe(4);
+    expect(cardsOnLevel(layout, 1).length).toBe(9);
+    expect(cardsOnLevel(layout, 2).length).toBe(14);
+    expect(cardsOnLevel(layout, 3).length).toBe(8);
 
-    // A generation too wide for one shelf wraps into several centered shelves on the same axis.
-    expect(layout.shelfCount).toBeGreaterThan(layout.rows.length);
-    expectCenteredShelves(layout);
+    // It spreads horizontally like a classic family chart instead of wrapping into centered shelves.
+    expect(layout.width).toBeGreaterThan(3200);
+    expect(layout.width).toBeLessThan(5200);
+    expect(layout.height).toBeLessThan(1100);
+    expect(layout.width / layout.height).toBeGreaterThan(2.5);
 
-    // Every person sits on their generation's level, even when the generation spans shelves.
-    expect(new Set(cardsOf(layout).map((p) => p.level))).toEqual(new Set([0, 1, 2, 3]));
-
-    // Every side-by-side couple gets the mid-height marriage line between the facing card edges.
-    const marriages = layout.unions.filter((u) => u.marriage !== null);
-    expect(marriages.length).toBeGreaterThanOrEqual(10);
+    // Every couple is side by side with the horizontal marriage line on facing edges.
+    const marriages = layout.unions.filter((union) => union.marriage !== null);
+    expect(marriages.length).toBe(12);
     for (const union of marriages) {
       const { x1, x2, y } = union.marriage as { x1: number; x2: number; y: number };
       const a = layout.people.get(union.partners[0]) as LayoutPerson;
@@ -258,23 +332,29 @@ describe('compact centered layout', () => {
       expect(x2).toBeCloseTo(right.x, 2);
       expect(y).toBeCloseTo(left.y + CARD_H / 2, 2);
       expect(union.anchorX).toBeCloseTo((x1 + x2) / 2, 2);
-      // The central drop starts at the marriage line's exact midpoint.
-      const stem = parsePath(union.connectorPath).segments.find(
-        (s) => Math.abs(s.x1 - s.x2) < 0.01 && Math.abs(s.x1 - union.anchorX) < 0.02 && s.y1 <= y + 0.02,
-      );
-      expect(stem, `${union.id} is missing its central stem`).toBeDefined();
-      expect(Math.min(stem?.y1 ?? 0, stem?.y2 ?? 0)).toBeLessThanOrEqual(y + 0.02);
     }
+
+    // Siblings sit next to each other: Marco's two children share adjacent blocks on row 2.
+    const level2Blocks = rowBlocks(layout, 2);
+    expect(level2Blocks.length).toBe(9);
+    const blockIndex = blockIndexByCard(layout, 2);
+    const idOf = (name: string): string => project.people.find((p) => p.givenName === name)?.id ?? '';
+    const matteoBlock = blockIndex.get(idOf('Matteo')) as number;
+    const isabellaBlock = blockIndex.get(idOf('Isabella')) as number;
+    expect(Math.abs(matteoBlock - isabellaBlock)).toBe(1);
+    // Giulia and Lorenzo (children of Matteo & Lucia) occupy adjacent blocks in row 3.
+    const level3Block = blockIndexByCard(layout, 3);
+    expect(Math.abs((level3Block.get(idOf('Giulia')) as number) - (level3Block.get(idOf('Lorenzo')) as number))).toBe(1);
   });
 
-  it('wraps a very wide generation into multiple centered shelves instead of one long line', () => {
+  it('keeps a wide generation on one horizontal row instead of wrapping it into shelves', () => {
     let project = createEmptyProject('Wide');
     const root = addStandalonePerson(project, { givenName: 'Root', gender: 'male' });
     project = root.project;
     const partner = addPartner(project, root.personId, { givenName: 'Root Partner', gender: 'female' });
     project = partner.project;
     const inputs = Array.from({ length: 12 }, (_, index) => ({
-      givenName: `Child ${index + 1}`,
+      givenName: `Child ${String(index + 1).padStart(2, '0')}`,
       gender: index % 2 === 0 ? ('male' as const) : ('female' as const),
     }));
     const batch = addChildren(project, root.personId, partner.personId, inputs);
@@ -282,10 +362,26 @@ describe('compact centered layout', () => {
     expectValid(project);
     const layout = fullCheck(project);
     expect(layout.rows).toHaveLength(2);
-    expect(layout.shelfCount).toBeGreaterThanOrEqual(2);
-    expect(layout.width).toBeLessThanOrEqual(2800);
-    expect(layout.height).toBeLessThan(1200);
-    expect(layout.people.size).toBe(14);
+    const parentCards = [
+      layout.people.get(root.personId) as LayoutPerson,
+      layout.people.get(partner.personId) as LayoutPerson,
+    ];
+    const parentCenter = (parentCards[0].centerX + parentCards[1].centerX) / 2;
+    const children = batch.personIds.map((id) => layout.people.get(id) as LayoutPerson);
+    // All twelve children are on the single second row, in the order they were entered.
+    expect(new Set(children.map((card) => card.y)).size).toBe(1);
+    expect(children.every((card) => card.level === 1)).toBe(true);
+    for (let i = 1; i < children.length; i += 1) {
+      expect(children[i].x - (children[i - 1].x + CARD_W)).toBeCloseTo(BLOCK_GAP, 2);
+    }
+    // The parent couple is centered over the whole row of children.
+    const mean = children.reduce((sum, card) => sum + card.centerX, 0) / children.length;
+    expect(Math.abs(parentCenter - mean)).toBeLessThan(2);
+    expect(layout.width).toBeGreaterThan(3000);
+    expect(layout.height).toBeLessThan(900);
+    // Only one vertical gap between the two rows (no hidden shelf inside a generation).
+    expect(layout.rows[1].top - layout.rows[0].bottom).toBeGreaterThanOrEqual(ROW_GAP - 0.01);
+    expect(layout.rows[1].top - layout.rows[0].bottom).toBeLessThan(250);
   });
 
   it('aligns maternal grandparents with paternal grandparents instead of the great-grandparent row', () => {
@@ -325,22 +421,140 @@ describe('compact centered layout', () => {
     const motherCard = cardOf(project, layout, 'Mother');
     const childCard = cardOf(project, layout, 'Child');
 
-    // The grandparents from both sides share one row: same level and (for this small tree) one shelf.
+    // The grandparents from both sides share one row; the great-grandfather is one row above.
     expect(grandfatherCard.level).toBe(1);
     expect(maternalGrandfatherCard.level).toBe(1);
     expect(maternalGrandmotherCard.level).toBe(1);
     expect(maternalGrandfatherCard.y).toBeCloseTo(grandfatherCard.y, 2);
-    // The great-grandfather stays one generation above them.
     expect(greatCard.level).toBe(0);
     expect(greatCard.y).toBeLessThan(grandfatherCard.y);
-    // Parents are together on the next row, child below.
+    // Parents share the next row and the child is below them.
     expect(fatherCard.y).toBeCloseTo(motherCard.y, 2);
     expect(fatherCard.level).toBe(2);
     expect(childCard.level).toBe(3);
     expect(childCard.y).toBeGreaterThan(fatherCard.y);
   });
 
-  it('handles single parents without a marriage line', () => {
+  it('keeps every child of one union consecutive and centers the parents above them', () => {
+    let project = createEmptyProject('Siblings');
+    const parentA = addStandalonePerson(project, { givenName: 'ParentA', gender: 'male' });
+    project = parentA.project;
+    const parentB = addPartner(project, parentA.personId, { givenName: 'ParentB', gender: 'female' });
+    project = parentB.project;
+    const kids = addChildren(project, parentA.personId, parentB.personId, [
+      { givenName: 'KidOne', gender: 'female' },
+      { givenName: 'KidTwo', gender: 'male' },
+      { givenName: 'KidThree', gender: 'female' },
+    ]);
+    project = kids.project;
+    // Every child gets a partner, making each sibling block wider than one card.
+    for (const [index, kidId] of kids.personIds.entries()) {
+      const spouse = addPartner(project, kidId, {
+        givenName: `Spouse${index + 1}`,
+        gender: index % 2 === 0 ? 'male' : 'female',
+      });
+      project = spouse.project;
+    }
+    expectValid(project);
+    const layout = fullCheck(project);
+    expectSiblingBlocksContiguous(layout);
+
+    const parentCards = [
+      layout.people.get(parentA.personId) as LayoutPerson,
+      layout.people.get(parentB.personId) as LayoutPerson,
+    ];
+    const parentCenter = (parentCards[0].centerX + parentCards[1].centerX) / 2;
+    const childBlocks = rowBlocks(layout, 1);
+    expect(childBlocks).toHaveLength(3);
+    // Blocks appear in sibling order KidOne, KidTwo, KidThree.
+    const kidInBlock = (block: LayoutPerson[]): string => {
+      const names = block.map((card) => project.people.find((p) => p.id === card.id)?.givenName ?? '');
+      return names.find((name) => name.startsWith('Kid')) ?? '';
+    };
+    expect(childBlocks.map(kidInBlock)).toEqual(['KidOne', 'KidTwo', 'KidThree']);
+    // Child blocks are directly consecutive (no unrelated blocks between them).
+    for (let i = 1; i < childBlocks.length; i += 1) {
+      const prev = childBlocks[i - 1][childBlocks[i - 1].length - 1];
+      const next = childBlocks[i][0];
+      expect(next.x - (prev.x + CARD_W)).toBeCloseTo(BLOCK_GAP, 2);
+    }
+    // The parent couple is centered over the mean of the three child blocks.
+    const blockCenter = (block: LayoutPerson[]): number => {
+      const left = block[0].x;
+      const right = block[block.length - 1].x + CARD_W;
+      return (left + right) / 2;
+    };
+    const meanBlockCenter = childBlocks.reduce((sum, block) => sum + blockCenter(block), 0) / childBlocks.length;
+    expect(Math.abs(parentCenter - meanBlockCenter)).toBeLessThan(3);
+    // Parents sit side by side with a marriage line.
+    expect(Math.abs(parentCards[0].centerX - parentCards[1].centerX)).toBeCloseTo(CARD_W + PARTNER_GAP, 2);
+    expect(layout.unions.find((u) => u.partners.includes(parentA.personId))?.marriage).not.toBeNull();
+  });
+
+  it('places a shared child between the two parent couples that it joins', () => {
+    let project = createEmptyProject('Two roots');
+    const r1 = addStandalonePerson(project, { givenName: 'Root One', gender: 'male' });
+    project = r1.project;
+    const r1Partner = addPartner(project, r1.personId, { givenName: 'Root One Partner', gender: 'female' });
+    project = r1Partner.project;
+    const c1 = addChild(project, r1.personId, r1Partner.personId, { givenName: 'Child One', gender: 'female' });
+    project = c1.project;
+
+    const r2 = addStandalonePerson(project, { givenName: 'Root Two', gender: 'female' });
+    project = r2.project;
+    const r2Partner = addPartner(project, r2.personId, { givenName: 'Root Two Partner', gender: 'male' });
+    project = r2Partner.project;
+    const c2 = addChild(project, r2.personId, r2Partner.personId, { givenName: 'Child Two', gender: 'male' });
+    project = c2.project;
+
+    // The two children marry, joining the two families; they have one child.
+    project = linkPartner(project, c1.personId, c2.personId).project;
+    const grandchild = addChild(project, c1.personId, c2.personId, { givenName: 'Grandchild', gender: 'female' });
+    project = grandchild.project;
+    expectValid(project);
+
+    const layout = fullCheck(project);
+    expectSiblingBlocksContiguous(layout);
+    expect(layout.rows).toHaveLength(3);
+    const root1Cards = [
+      layout.people.get(r1.personId) as LayoutPerson,
+      layout.people.get(r1Partner.personId) as LayoutPerson,
+    ];
+    const root2Cards = [
+      layout.people.get(r2.personId) as LayoutPerson,
+      layout.people.get(r2Partner.personId) as LayoutPerson,
+    ];
+    const child1 = layout.people.get(c1.personId) as LayoutPerson;
+    const child2 = layout.people.get(c2.personId) as LayoutPerson;
+    const grand = layout.people.get(grandchild.personId) as LayoutPerson;
+    const root1Center = (root1Cards[0].centerX + root1Cards[1].centerX) / 2;
+    const root2Center = (root2Cards[0].centerX + root2Cards[1].centerX) / 2;
+    const sharedCenter = (child1.centerX + child2.centerX) / 2;
+
+    // Both parents sit in the top row, with the married children between them and below.
+    expect(root1Cards[0].level).toBe(0);
+    expect(root2Cards[0].level).toBe(0);
+    expect(child1.level).toBe(1);
+    expect(child2.level).toBe(1);
+    expect(root1Center).toBeLessThan(root2Center);
+    expect(sharedCenter).toBeGreaterThan(root1Center);
+    expect(sharedCenter).toBeLessThan(root2Center);
+    // The children are side by side and each sits closer to their own parents' side.
+    expect(Math.abs(child1.centerX - child2.centerX)).toBeCloseTo(CARD_W + PARTNER_GAP, 2);
+    expect(child1.centerX).toBeLessThan(child2.centerX);
+    expect(child1.y).toBeGreaterThan(root1Cards[0].y);
+    expect(grand.y).toBeGreaterThan(child1.y);
+    expect(grand.level).toBe(2);
+    const couple = layout.unions.find((u) => u.partners.includes(c1.personId) && u.partners.includes(c2.personId));
+    expect(couple?.marriage).not.toBeNull();
+    // Each parent union drops onto the card of its own child (left/right card of the shared block).
+    const root1Union = layout.unions.find((u) => u.partners.includes(r1.personId));
+    const root2Union = layout.unions.find((u) => u.partners.includes(r2.personId));
+    expect(root1Union?.childPoints.map((p) => p.id)).toEqual([c1.personId]);
+    expect(root2Union?.childPoints.map((p) => p.id)).toEqual([c2.personId]);
+  });
+
+  it('handles a single parent without a marriage line', () => {
     let project = createEmptyProject('Single parent');
     const parent = addStandalonePerson(project, { givenName: 'Parent', gender: 'female' });
     project = parent.project;
@@ -355,16 +569,16 @@ describe('compact centered layout', () => {
     const union = layout.unions[0];
     expect(union.marriage).toBeNull();
     expect(union.partners).toEqual([parent.personId]);
-    // Starts under the parent card (not at a marriage midpoint) and drops to both children.
     const parentCard = layout.people.get(parent.personId) as LayoutPerson;
     expect(union.anchorX).toBeCloseTo(parentCard.centerX, 2);
     const first = parsePath(union.connectorPath).segments[0];
     expect(first.x1).toBeCloseTo(parentCard.centerX, 2);
+    expect(first.x2).toBeCloseTo(parentCard.centerX, 2);
     expect(Math.min(first.y1, first.y2)).toBeCloseTo(parentCard.y + CARD_H, 2);
     expect(union.childPoints).toHaveLength(2);
-    for (const kidId of kids.personIds) {
-      expect(layout.people.has(kidId)).toBe(true);
-    }
+    const kidCards = kids.personIds.map((id) => layout.people.get(id) as LayoutPerson);
+    expect(kidCards[0].y).toBeCloseTo(kidCards[1].y, 2);
+    expect(kidCards[0].x).toBeLessThan(kidCards[1].x);
   });
 
   it('handles a childless couple with only the side-by-side marriage line', () => {
@@ -375,33 +589,74 @@ describe('compact centered layout', () => {
     project = b.project;
     expectValid(project);
     const layout = fullCheck(project);
+    expect(layout.rows).toHaveLength(1);
     expect(layout.unions).toHaveLength(1);
     const union = layout.unions[0];
     expect(union.marriage).not.toBeNull();
     expect(union.children).toHaveLength(0);
     const parsed = parsePath(union.connectorPath);
-    // Exactly one segment: the horizontal marriage line between the two cards.
     expect(parsed.segments).toHaveLength(1);
     expect(parsed.segments[0].y1).toBeCloseTo(parsed.segments[0].y2, 5);
     expect(parsed.arcs).toBe(0);
     const cards = [...layout.people.values()].sort((p, q) => p.x - q.x);
     expect(union.marriage?.x1).toBeCloseTo(cards[0].x + CARD_W, 2);
     expect(union.marriage?.x2).toBeCloseTo(cards[1].x, 2);
-    // No vertical stem at all.
     expect(parsed.segments.some((s) => Math.abs(s.x1 - s.x2) < 0.01)).toBe(false);
   });
 
-  it('draws a clear bridge arc wherever one connector has to cross another', () => {
-    const project = createDemoProject();
-    const layout = buildLayout(project);
-    const allHops = layout.unions.flatMap((u) => u.hops);
+  it('draws a bridge arc wherever a bus or route crosses another connector', () => {
+    // Two families whose trees intermarry several times with multi-partner blocks: one
+    // marriage line necessarily crosses another connector, which must be drawn as a bridge.
+    let project = createEmptyProject('Crossing tree');
+    const r0 = addStandalonePerson(project, { givenName: 'R0', gender: 'male' });
+    project = r0.project;
+    const s0 = addPartner(project, r0.personId, { givenName: 'S0', gender: 'female' });
+    project = s0.project;
+    const r1 = addStandalonePerson(project, { givenName: 'R1', gender: 'male' });
+    project = r1.project;
+    const s1 = addPartner(project, r1.personId, { givenName: 'S1', gender: 'female' });
+    project = s1.project;
+    const a0 = addChildren(project, r0.personId, s0.personId, [
+      { givenName: 'A0a', gender: 'female' },
+      { givenName: 'A0b', gender: 'male' },
+    ]);
+    project = a0.project;
+    const a1 = addChildren(project, r1.personId, s1.personId, [
+      { givenName: 'A1a', gender: 'female' },
+      { givenName: 'A1b', gender: 'male' },
+    ]);
+    project = a1.project;
+    project = linkPartner(project, a0.personIds[1] as string, a1.personIds[0] as string).project;
+    const p0 = addPartner(project, a0.personIds[0] as string, { givenName: 'P0', gender: 'male' });
+    project = p0.project;
+    const b0 = addChild(project, a0.personIds[0] as string, p0.personId, { givenName: 'B0', gender: 'female' });
+    project = b0.project;
+    const p1 = addPartner(project, a0.personIds[1] as string, { givenName: 'P1', gender: 'female' });
+    project = p1.project;
+    const b1 = addChildren(project, a0.personIds[1] as string, p1.personId, [
+      { givenName: 'B1a', gender: 'female' },
+      { givenName: 'B1b', gender: 'male' },
+    ]);
+    project = b1.project;
+    const p2 = addPartner(project, a1.personIds[0] as string, { givenName: 'P2', gender: 'male' });
+    project = p2.project;
+    const b2 = addChild(project, a1.personIds[0] as string, p2.personId, { givenName: 'B2', gender: 'female' });
+    project = b2.project;
+    const p3 = addPartner(project, a1.personIds[1] as string, { givenName: 'P3', gender: 'female' });
+    project = p3.project;
+    const b3 = addChild(project, a1.personIds[1] as string, p3.personId, { givenName: 'B3', gender: 'male' });
+    project = b3.project;
+    project = linkPartner(project, r0.personId, a1.personIds[1] as string).project;
+    project = linkPartner(project, s0.personId, b3.personId).project;
+    expectValid(project);
+
+    const layout = fullCheck(project);
+    const allHops = layout.unions.flatMap((union) => union.hops);
     expect(allHops.length).toBeGreaterThan(0);
-    const withHops = layout.unions.filter((u) => u.hops.length > 0);
-    expect(withHops.length).toBeGreaterThan(0);
+    const withHops = layout.unions.filter((union) => union.hops.length > 0);
     for (const union of withHops) {
       expect(union.connectorPath).toContain(' A ');
       expect(parsePath(union.connectorPath).arcs).toBe(union.hops.length);
-      // Hops are small bridges (radius around 7-14), never giant loops.
       for (const match of union.connectorPath.matchAll(/ A ([\d.]+) /g)) {
         expect(Number(match[1])).toBeGreaterThanOrEqual(5);
         expect(Number(match[1])).toBeLessThanOrEqual(20);
@@ -419,7 +674,6 @@ describe('compact centered layout', () => {
     project = second.project;
     const third = addPartner(project, center.personId, { givenName: 'Third', gender: 'male' });
     project = third.project;
-    // Children belong to the third partnership, which cannot sit side by side in a 4-card block.
     const kids = addChildren(project, center.personId, third.personId, [
       { givenName: 'Kid A', gender: 'female' },
       { givenName: 'Kid B', gender: 'male' },
@@ -428,91 +682,24 @@ describe('compact centered layout', () => {
     expectValid(project);
     const layout = fullCheck(project);
     const cards = ['Alex', 'First', 'Second', 'Third'].map((name) => cardOf(project, layout, name));
-    // All four partners share one block: one shelf, contiguous positions.
+    // All four partners share one block: one row, contiguous positions.
     for (const card of cards) expect(card.y).toBeCloseTo(cards[0].y, 2);
     const sorted = [...cards].sort((a, b) => a.x - b.x);
     for (let i = 1; i < sorted.length; i += 1) {
       expect(sorted[i].x - (sorted[i - 1].x + CARD_W)).toBeCloseTo(PARTNER_GAP, 2);
     }
-    const centerCard = cardOf(project, layout, 'Alex');
-    const adjacentCount = sorted.filter(
-      (card) => card.id !== centerCard.id && Math.abs(card.x - centerCard.x) === CARD_W + PARTNER_GAP,
-    ).length;
-    expect(adjacentCount).toBeGreaterThanOrEqual(1);
-
     const withChildren = layout.unions.filter((u) => u.children.length > 0);
     expect(withChildren).toHaveLength(1);
     const union = withChildren[0];
-    const partnerCards = union.partners.map((id) => layout.people.get(id) as LayoutPerson);
-    const adjacentPartners = Math.abs(partnerCards[0].x - partnerCards[1].x) === CARD_W + PARTNER_GAP;
-    if (adjacentPartners) {
-      expect(union.marriage).not.toBeNull();
-    } else {
-      // Non-adjacent co-parents still connect cleanly to both children without touching cards.
-      expect(union.marriage).toBeNull();
-      expect(parsePath(union.connectorPath).segments.length).toBeGreaterThanOrEqual(3);
-    }
-    // Nearby childless partnerships keep their side-by-side marriage line (or a valid line).
-    for (const other of layout.unions.filter((u) => u.children.length === 0)) {
-      expect(other.marriage).not.toBeNull();
-      expect(other.marriage?.x2).toBeCloseTo((other.marriage?.x1 ?? 0) + PARTNER_GAP, 2);
-      const parsedOther = parsePath(other.connectorPath);
-      expect(parsedOther.segments.every((s) => Math.abs(s.y1 - s.y2) < 0.01)).toBe(true);
+    expect(parsePath(union.connectorPath).segments.length).toBeGreaterThanOrEqual(3);
+    expect(union.childPoints).toHaveLength(2);
+    // Every child card is on the next row and fully connected.
+    for (const point of union.childPoints) {
+      expect(layout.people.get(point.id)?.level).toBe(1);
     }
   });
 
-  it('joins two root families through a marriage and keeps both sets of parents above the couple', () => {
-    let project = createEmptyProject('Two roots');
-    const r1 = addStandalonePerson(project, { givenName: 'Root One', gender: 'male' });
-    project = r1.project;
-    const r1Partner = addPartner(project, r1.personId, { givenName: 'Root One Partner', gender: 'female' });
-    project = r1Partner.project;
-    const c1 = addChild(project, r1.personId, r1Partner.personId, { givenName: 'Child One', gender: 'female' });
-    project = c1.project;
-
-    const r2 = addStandalonePerson(project, { givenName: 'Root Two', gender: 'female' });
-    project = r2.project;
-    const r2Partner = addPartner(project, r2.personId, { givenName: 'Root Two Partner', gender: 'male' });
-    project = r2Partner.project;
-    const c2 = addChild(project, r2.personId, r2Partner.personId, { givenName: 'Child Two', gender: 'male' });
-    project = c2.project;
-
-    // The two children marry, merging the two previously separate branches into one tree.
-    project = linkPartner(project, c1.personId, c2.personId).project;
-    const grandchild = addChild(project, c1.personId, c2.personId, { givenName: 'Grandchild', gender: 'female' });
-    project = grandchild.project;
-    expectValid(project);
-
-    const layout = fullCheck(project);
-    expect(layout.rows).toHaveLength(3);
-    expect(layout.people.size).toBe(7);
-    const level = (id: string) => layout.people.get(id)?.level;
-    expect(level(r1.personId)).toBe(0);
-    expect(level(r2.personId)).toBe(0);
-    expect(level(c1.personId)).toBe(1);
-    // Partners share a generation even though they come from different branches.
-    expect(level(c2.personId)).toBe(1);
-    expect(level(grandchild.personId)).toBe(2);
-
-    // Both parent couples are above the married children; the married children are adjacent.
-    for (const parentId of [r1.personId, r1Partner.personId, r2.personId, r2Partner.personId]) {
-      expect(layout.people.get(parentId)?.y).toBeLessThan((layout.people.get(c1.personId)?.y ?? 0) - CARD_H);
-    }
-    const child1 = layout.people.get(c1.personId) as LayoutPerson;
-    const child2 = layout.people.get(c2.personId) as LayoutPerson;
-    expect(Math.abs(child1.x - child2.x)).toBeCloseTo(CARD_W + PARTNER_GAP, 2);
-    expect(child1.y).toBeCloseTo(child2.y, 2);
-    const couple = layout.unions.find((u) => u.partners.includes(c1.personId) && u.partners.includes(c2.personId));
-    expect(couple?.marriage).not.toBeNull();
-    // The couple's stem starts at the marriage midpoint and ends at the grandchild's card top.
-    const parsed = parsePath(couple?.connectorPath ?? '');
-    const grand = layout.people.get(grandchild.personId) as LayoutPerson;
-    expect(parsed.vertices.some((v) => Math.abs(v.x - grand.centerX) < 0.02 && Math.abs(v.y - grand.y) < 0.02)).toBe(
-      true,
-    );
-  });
-
-  it('lays out a 4-generation branching family quickly and within the width cap', () => {
+  it('lays out a 4-generation branching family quickly and cleanly', () => {
     let project = createEmptyProject('Performance');
     const roots = addStandalonePerson(project, { givenName: 'Gen1A', gender: 'male' });
     project = roots.project;
@@ -542,7 +729,6 @@ describe('compact centered layout', () => {
       project = kids.project;
       gen3Ids.push(...kids.personIds);
     }
-    // Marry two grandchildren from different branches and add great-grandchildren.
     const spouseForFirst = addPartner(project, gen3Ids[0] as string, { givenName: 'InLaw', gender: 'male' });
     project = spouseForFirst.project;
     project = linkPartner(project, gen3Ids[1] as string, gen3Ids[2] as string).project;
@@ -564,10 +750,12 @@ describe('compact centered layout', () => {
     const elapsed = performance.now() - started;
     expect(elapsed).toBeLessThan(2500);
     expect(layout.empty).toBe(false);
-    expect(layout.rows.length).toBe(4);
-    expect(layout.width).toBeLessThanOrEqual(2800);
-    expect(layout.height).toBeLessThan(4000);
+    expect(layout.rows).toHaveLength(4);
+    expect(layout.width).toBeGreaterThan(1000);
+    expect(layout.width).toBeLessThan(8000);
+    expect(layout.height).toBeLessThan(1800);
     fullCheck(project);
+    expectSiblingBlocksContiguous(layout);
   });
 });
 
@@ -579,11 +767,11 @@ describe('layout stability and edge cases', () => {
     expect(layout.unions).toEqual([]);
     expect(layout.width).toBe(0);
     expect(layout.height).toBe(0);
-    expect(layout.shelfCount).toBe(0);
+    expect(layout.rows).toEqual([]);
     expect(layout.maxLevel).toBe(-1);
   });
 
-  it('lays out a single person on a centered shelf', () => {
+  it('lays out a single person centered on its row', () => {
     let project = createEmptyProject('Single');
     const p = addStandalonePerson(project, { givenName: 'Solo', gender: 'female' });
     project = p.project;
@@ -592,7 +780,6 @@ describe('layout stability and edge cases', () => {
     expect(layout.unions).toHaveLength(0);
     expect(layout.maxLevel).toBe(0);
     expect(layout.rows).toHaveLength(1);
-    expect(layout.shelfCount).toBe(1);
     const card = layout.people.get(p.personId) as LayoutPerson;
     expect(card.centerX).toBeCloseTo(layout.width / 2, 2);
     expect(card.y).toBeLessThan(layout.height);

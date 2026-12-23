@@ -14,7 +14,7 @@ const TIPS: Array<{ icon: IconName; title: string; body: string }> = [
   {
     icon: 'sprout',
     title: 'Let the layout do the work',
-    body: 'True generations stay in order, but instead of one endless horizontal line each generation wraps into centered shelves, so the tree stays balanced and printable. Partners sit side by side with a marriage line and one central drop to their children; where two connector lines cross, a small bridge makes the crossing clear. Nothing is ever dragged into place by hand.',
+    body: 'Each generation gets its own row, with parents centered above their children, siblings side by side in the order you entered them, and partners next to each other. The diagram grows horizontally when a family is wide — that is intentional, because it keeps every relationship easy to follow. Where two connector lines cross, a small bridge makes the crossing clear. Nothing is ever dragged into place by hand.',
   },
   {
     icon: 'save',
