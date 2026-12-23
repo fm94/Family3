@@ -38,6 +38,12 @@ export interface FamilyProject {
   description: string;
   people: Person[];
   unions: Union[];
+  /**
+   * Parent-family keys (`familyKey(partners)`: the sorted partner ids joined with "+") whose
+   * children branches are folded away in the diagram. Purely view state, but stored with the
+   * project so folded branches survive reloads and take part in undo/redo.
+   */
+  collapsedFamilies: string[];
   createdAt: string;
   updatedAt: string;
   /** Server-side optimistic-concurrency token. */

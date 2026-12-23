@@ -11,6 +11,7 @@ import {
   layoutTopologyKey,
   type FamilyLayout,
   type LayoutPerson,
+  type LayoutUnion,
 } from '../../src/shared/layout';
 import {
   addChild,
@@ -1141,5 +1142,94 @@ describe('layout stability and edge cases', () => {
     const withNewcomer = buildLayout(extra.project);
     expect(withNewcomer.people.size).toBe(first.people.size + 1);
     expectNoCardOverlap(withNewcomer);
+  });
+});
+
+describe('unions recorded more than once for the same couple', () => {
+  it('draws one stem, one bus and one union for children split across union records', () => {
+    let project = createEmptyProject('Split unions');
+    const dad = addStandalonePerson(project, { givenName: 'Dad', gender: 'male' });
+    project = dad.project;
+    const mum = addPartner(project, dad.personId, { givenName: 'Mum', gender: 'female' });
+    project = mum.project;
+    const firstKids = addChildren(project, dad.personId, mum.personId, [
+      { givenName: 'KidA', gender: 'female' },
+      { givenName: 'KidB', gender: 'male' },
+    ]);
+    project = firstKids.project;
+    const soloKid = addChild(project, dad.personId, mum.personId, { givenName: 'KidC', gender: 'female' });
+    project = soloKid.project;
+
+    // Re-record the couple the way hand edits left the real tree: KidC in her own union record,
+    // plus an extra childless union with the same partners listed in the opposite order.
+    const coupleUnion = project.unions.find(
+      (u) => u.partners.includes(dad.personId) && u.partners.includes(mum.personId),
+    );
+    expect(coupleUnion).toBeDefined();
+    const now = new Date().toISOString();
+    const raw: FamilyProject = {
+      ...project,
+      unions: [
+        ...project.unions.map((u) =>
+          u.id === coupleUnion?.id ? { ...u, children: [...firstKids.personIds] } : u,
+        ),
+        { id: 'u_split_kid', partners: [dad.personId, mum.personId], children: [soloKid.personId], createdAt: now },
+        { id: 'u_split_empty', partners: [mum.personId, dad.personId], children: [], createdAt: now },
+      ],
+    };
+    const checked = validateProject(raw);
+    expect(checked.ok, checked.ok ? '' : checked.error).toBe(true);
+    if (!checked.ok) return;
+    const valid = checked.project;
+    expect(valid.unions).toHaveLength(3);
+
+    for (const mode of ['generations', 'compact', 'center'] as const) {
+      const layout = mode === 'generations' ? fullCheck(valid) : freeformCheck(valid, mode);
+      const coupleUnions = layout.unions.filter(
+        (u) => u.partners.includes(dad.personId) && u.partners.includes(mum.personId),
+      );
+      expect(coupleUnions, `${mode}: one connector for the couple`).toHaveLength(1);
+      expect([...(coupleUnions[0]?.children ?? [])].sort()).toEqual(
+        [...firstKids.personIds, soloKid.personId].sort(),
+      );
+      expect(coupleUnions[0]?.id).toBe(coupleUnion?.id);
+      expect(coupleUnions[0]?.childPoints).toHaveLength(3);
+    }
+
+    // In generation rows the merged family hangs from a single horizontal bus: exactly one
+    // horizontal bar in its connector, with one drop to each of the three children.
+    const layout = buildLayout(valid);
+    const merged = layout.unions.find((u) => u.id === coupleUnion?.id) as LayoutUnion;
+    const busBars = merged.connectorPath.split('M ').filter((chunk) => {
+      const m = /^([\d.]+) ([\d.]+) L ([\d.]+) ([\d.]+)/.exec(chunk);
+      // The marriage line is exactly PARTNER_GAP long; a sibling bus spans at least two cards.
+      return Boolean(
+        m &&
+          Math.abs(Number(m[2]) - Number(m[4])) < 0.01 &&
+          Math.abs(Number(m[1]) - Number(m[3])) > PARTNER_GAP + 8,
+      );
+    });
+    expect(busBars).toHaveLength(1);
+  });
+
+  it('merges single-parent union records that name the same parent', () => {
+    let project = createEmptyProject('Split single parent');
+    const parent = addStandalonePerson(project, { givenName: 'Parent', gender: 'female' });
+    project = parent.project;
+    const kid1 = addChild(project, parent.personId, null, { givenName: 'One', gender: 'male' });
+    project = kid1.project;
+    const kid2 = addChild(project, parent.personId, null, { givenName: 'Two', gender: 'female' });
+    project = kid2.project;
+    const now = new Date().toISOString();
+    const raw: FamilyProject = {
+      ...project,
+      unions: [
+        { id: 'u_one', partners: [parent.personId], children: [kid1.personId], createdAt: now },
+        { id: 'u_two', partners: [parent.personId], children: [kid2.personId], createdAt: now },
+      ],
+    };
+    const layout = fullCheck(raw);
+    expect(layout.unions).toHaveLength(1);
+    expect([...(layout.unions[0]?.children ?? [])].sort()).toEqual([kid1.personId, kid2.personId].sort());
   });
 });

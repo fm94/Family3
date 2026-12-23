@@ -675,3 +675,58 @@ test('keeps the export sheet and its action bar usable on a phone screen', async
   await expect(page.locator('[data-testid="export-submit"]')).toBeInViewport();
   await expect(page.locator('[data-testid="export-submit"]')).toContainText('Export SVG');
 });
+
+test('folds a family branch, redraws the tree, remembers it after reload and unfolds again', async ({ page, request }, testInfo) => {
+  test.skip(testInfo.project.name === 'mobile', 'Fold controls are exercised with a fine pointer on desktop.');
+
+  const name = uniqueName('E2E Fold');
+  const project = await apiCreate(request, { template: 'demo', name });
+  await page.goto(`/project/${project.id}`, { waitUntil: 'networkidle' });
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+  await expect(page.locator('.rl-family-toggle')).toHaveCount(12);
+
+  const key = 'demo_giuseppe+demo_rosa';
+  const toggle = page.locator(`.rl-family-toggle[data-family-key="${key}"]`);
+  await expect(toggle).toHaveCount(1);
+  await expect(toggle).toHaveAttribute('data-collapsed', 'false');
+  await toggle.click();
+
+  // 25 people in that branch fold away; the remaining 10 are drawn as a freshly laid-out tree.
+  await expect(page.locator('.rl-node')).toHaveCount(10);
+  await expect(page.locator('.rl-node[data-person-id="demo_elena"]')).toHaveCount(0);
+  const pill = page.locator(`.rl-family-toggle--collapsed[data-family-key="${key}"]`);
+  await expect(pill).toBeVisible();
+  await expect(pill).toContainText('+25');
+  await expect(page.locator('.canvas-show-all')).toContainText('25 hidden');
+  await expect(page.locator('.canvas-stats')).toContainText('10');
+  await expect(page.locator('.canvas-stats')).toContainText('people');
+  // The folded couple itself stays on the canvas.
+  await expect(page.locator('.rl-node[data-person-id="demo_giuseppe"]')).toBeVisible();
+  await expect(page.locator('.rl-node[data-person-id="demo_rosa"]')).toBeVisible();
+
+  // The fold is saved with the project and restored after a reload.
+  await expect.poll(async () => (await apiGetProject(request, project.id)).collapsedFamilies).toEqual([key]);
+  await page.reload({ waitUntil: 'networkidle' });
+  await expect(page.locator('.rl-node')).toHaveCount(10);
+  await expect(page.locator(`.rl-family-toggle--collapsed[data-family-key="${key}"]`)).toContainText('+25');
+
+  // The pill opens the branch again; all 35 people are back.
+  await page.locator(`.rl-family-toggle--collapsed[data-family-key="${key}"]`).click();
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+  await expect(page.locator('.canvas-show-all')).toHaveCount(0);
+
+  // Fold a second family, then bring everything back with "Show all".
+  await page.locator('.rl-family-toggle[data-family-key="demo_jiri+demo_marie"]').click();
+  await expect(page.locator('.rl-node')).toHaveCount(18);
+  await expect(page.locator('.canvas-show-all')).toContainText('17 hidden');
+  await page.locator('.canvas-show-all').click();
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+  await expect(page.locator('.canvas-show-all')).toHaveCount(0);
+
+  // Folding is part of the saved project: show-all clears it on the server too.
+  await page.locator(`.rl-family-toggle[data-family-key="${key}"]`).click();
+  await expect(page.locator('.rl-node')).toHaveCount(10);
+  await page.locator('.canvas-show-all').click();
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+  await expect.poll(async () => (await apiGetProject(request, project.id)).collapsedFamilies).toEqual([]);
+});

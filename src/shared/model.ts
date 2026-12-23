@@ -23,6 +23,14 @@ export function displayName(person: Pick<Person, 'givenName' | 'familyName'>): s
   return `${person.givenName} ${person.familyName}`.replace(/\s+/g, ' ').trim() || 'Unnamed';
 }
 
+/**
+ * Stable key for a parent set: the partner ids sorted and joined with "+". Unions that share
+ * the same partners (e.g. children recorded in separate union entries) map to one family key.
+ */
+export function familyKey(partners: readonly string[]): string {
+  return [...partners].sort().join('+');
+}
+
 /** Display name with only the given name (for inline hints), fallback to full name. */
 export function shortName(person: Pick<Person, 'givenName' | 'familyName'>): string {
   return person.givenName.trim() || person.familyName.trim() || 'Unnamed';
@@ -106,5 +114,6 @@ export function cloneProjectAs(project: import('./types').FamilyProject, name: s
   clone.updatedAt = now;
   clone.revision = 1;
   clone.schemaVersion = 1;
+  clone.collapsedFamilies = [];
   return clone;
 }

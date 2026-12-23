@@ -13,6 +13,7 @@ import {
   lifespanText,
 } from './dates';
 import { displayName, initialsOf } from './model';
+import type { FamilyToggle } from './collapse';
 
 /** Poster chrome dimensions, shared with the export planner in the UI. */
 export const EXPORT_HEADER_HEIGHT = 142;
@@ -116,6 +117,14 @@ const TREE_STYLE = `
 .rl-union--selected{stroke:#B5854B;stroke-width:3.2}
 .rl-union-halo{stroke:#FFF8E8;stroke-width:7;stroke-opacity:.9;fill:none;pointer-events:none}
 .rl-link-end-ring{pointer-events:none}
+.rl-family-toggle{cursor:pointer}
+.rl-toggle-bg{fill:#FFFDF9;stroke:#D9CDB9;stroke-width:1.2;transition:fill .15s ease,stroke .15s ease}
+.rl-toggle-glyph{stroke:#6F766F;stroke-width:1.9;stroke-linecap:round;fill:none;transition:stroke .15s ease}
+.rl-toggle-text{font-family:${SANS};font-weight:800;font-size:11.5px;letter-spacing:.2px;fill:#8A4F1F}
+.rl-family-toggle:hover .rl-toggle-bg{fill:#FFF4E2;stroke:#B5854B}
+.rl-family-toggle:hover .rl-toggle-glyph{stroke:#8A4F1F}
+.rl-family-toggle--collapsed .rl-toggle-bg{fill:#FFFFFF;stroke:#B5854B;stroke-width:1.4}
+.rl-family-toggle--collapsed:hover .rl-toggle-bg{fill:#FFF4E2}
 `;
 
 function treeDefs(prefix: string, people: Person[]): string {
@@ -152,7 +161,28 @@ function renderUnion(union: LayoutUnion, interactive: boolean, selected: boolean
   return `${hit}${halo}<path class="${className}" data-union-id="${escapeXml(union.id)}" d="${union.connectorPath}"/>`;
 }
 
-/* ───────────────────────────── markers ─────────────────────────────────────── */
+/* ───────────────────────────── fold controls ────────────────────────────────── */
+
+/** Small "−" button (or "+N hidden" pill once folded) on the stem below a parent couple. */
+function renderFamilyToggle(toggle: FamilyToggle): string {
+  const key = escapeXml(toggle.key);
+  const label = escapeXml(toggle.title);
+  const transform = `translate(${toggle.x.toFixed(2)} ${toggle.y.toFixed(2)})`;
+  if (toggle.collapsed) {
+    const text = `+${toggle.hiddenCount}`;
+    const width = Math.max(34, estimateTextWidth(text, 11.5, 0.2, 'sans') + 22);
+    return `<g class="rl-family-toggle rl-family-toggle--collapsed" data-action="toggle-family" data-family-key="${key}" data-collapsed="true" role="button" aria-label="${label}" transform="${transform}">
+      <title>${label}</title>
+      <rect class="rl-toggle-bg" x="${(-width / 2).toFixed(2)}" y="-10" width="${width.toFixed(2)}" height="20" rx="10"/>
+      <text class="rl-toggle-text" x="0" y="4" text-anchor="middle">${escapeXml(text)}</text>
+    </g>`;
+  }
+  return `<g class="rl-family-toggle rl-family-toggle--open" data-action="toggle-family" data-family-key="${key}" data-collapsed="false" role="button" aria-label="${label}" transform="${transform}">
+      <title>${label}</title>
+      <circle class="rl-toggle-bg" cx="0" cy="0" r="9.5"/>
+      <path class="rl-toggle-glyph" d="M -4 0 L 4 0"/>
+    </g>`;
+}
 
 
 /* ───────────────────────────── cards ───────────────────────────────────────── */
@@ -234,6 +264,8 @@ export interface TreeRenderOptions {
   /** Highlights one connector and rings the cards at both ends of that relationship. */
   selectedUnionId?: string | null;
   idPrefix?: string;
+  /** Fold buttons under parent families (editor only; exports never include them). */
+  familyToggles?: FamilyToggle[];
 }
 
 interface TreeParts {
@@ -271,6 +303,9 @@ function renderTreeParts(project: FamilyProject, layout: FamilyLayout, options: 
   const connectors = layout.unions
     .map((union) => renderUnion(union, interactive, highlightedUnionIds.has(union.id)))
     .join('');
+  const toggles = interactive && options.familyToggles?.length
+    ? `<g class="rl-toggles">${options.familyToggles.map(renderFamilyToggle).join('')}</g>`
+    : '';
   const cards = [...layout.people.values()]
     .map((lp) => {
       const person = byId.get(lp.id);
@@ -290,7 +325,8 @@ function renderTreeParts(project: FamilyProject, layout: FamilyLayout, options: 
     defs: treeDefs(prefix, project.people),
     body: `
   <g class="rl-connectors" fill="none" stroke="${CONNECTOR}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${connectors}</g>
-  <g class="rl-nodes">${cards}</g>`,
+  <g class="rl-nodes">${cards}</g>
+  ${toggles}`,
     style: TREE_STYLE,
   };
 }

@@ -22,6 +22,11 @@ const TIPS: Array<{ icon: IconName; title: string; body: string }> = [
     body: 'Use the Layout menu above the tree to switch arrangements at any time. Generations is the classic row chart. Compact families ignores generation rows: every parent and its children are grouped into a wrapped family cluster, and the clusters are packed together with links between them. Centered tree also ignores generations and packs the whole family around one compact centre. Your choice is remembered in this browser, and exports always use the arrangement currently on screen.',
   },
   {
+    icon: 'eye',
+    title: 'Fold branches you do not need right now',
+    body: 'Every parent couple (or single parent) with children has a small − button on its connector just below the cards. Click it to fold that family: the children, their partners and everything below them leave the diagram, the remaining families close up and the tree is drawn again. A +N pill shows how many people are hidden there — click it to open the branch again. Fold as many families as you like, or use Show all above the tree to reopen everything. Folded branches are saved with the project (Undo steps back through folds too). Picking a hidden person from search or the details panel unfolds their branch automatically. The fold buttons never appear in exports, and exports contain exactly the branches that are open.',
+  },
+  {
     icon: 'image',
     title: 'Export an ancestor fan chart',
     body: 'Open Export and switch to Ancestor fan chart. Search for any person in the tree and Rootline traces their parents, grandparents and earlier ancestors up every branch. Dad’s side sits in blue on the left of the semicircular fan, Mom’s side in terracotta on the right, one ring per generation, with names and years, photos where available and dashed placeholders for missing parents. Choose All ancestors (the default, up to nine rings) or limit the Generations menu, then export PNG, PDF or SVG.',

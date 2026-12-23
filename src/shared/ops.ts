@@ -125,6 +125,7 @@ export function createEmptyProject(name: string, description = ''): FamilyProjec
     description: description.slice(0, 600),
     people: [],
     unions: [],
+    collapsedFamilies: [],
     createdAt: now,
     updatedAt: now,
     revision: 1,

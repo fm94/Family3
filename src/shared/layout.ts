@@ -1,4 +1,5 @@
 import { computeGenerationModel, type Topology } from './generations';
+import { familyKey } from './model';
 import type { Person, Union } from './types';
 
 /* ───────────────────────────── geometry constants ───────────────────────────── */
@@ -208,6 +209,30 @@ function safeTopology(project: Topology): { people: Person[]; unions: Union[] } 
     unions.push({ ...raw, partners, children });
   }
   return { people, unions };
+}
+
+/**
+ * Unions that list the same partners describe one family (children are sometimes recorded in
+ * separate union entries). Coalesce them — partners unchanged, children merged in project order —
+ * so the couple gets one stem and one bus in the diagram instead of one connector per record.
+ */
+function coalesceUnionRecords(unions: Union[]): Union[] {
+  const byFamily = new Map<string, Union>();
+  for (const union of unions) {
+    const key = familyKey(union.partners);
+    const existing = byFamily.get(key);
+    if (!existing) {
+      byFamily.set(key, { ...union, partners: [...union.partners], children: [...union.children] });
+      continue;
+    }
+    const seen = new Set(existing.children);
+    for (const child of union.children) {
+      if (seen.has(child)) continue;
+      seen.add(child);
+      existing.children.push(child);
+    }
+  }
+  return [...byFamily.values()];
 }
 
 /** Order a partner block so partners linked by a union sit next to each other. */
@@ -1030,7 +1055,9 @@ function optimizeLaneOrder(candidates: LaneCandidate[]): ConnectorSpec[] {
  *    route crosses another union's vertical line.
  */
 export function buildLayout(project: Topology, mode: LayoutMode = 'generations'): FamilyLayout {
-  const { people, unions } = safeTopology(project);
+  const safe = safeTopology(project);
+  const people = safe.people;
+  const unions = coalesceUnionRecords(safe.unions);
   if (people.length === 0) return EMPTY_LAYOUT;
 
   const generations = computeGenerationModel({ people, unions });

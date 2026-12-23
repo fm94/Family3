@@ -1,6 +1,6 @@
 import type { FamilyProject, Gender, Person, Union } from './types';
 import { MAX_PEOPLE, MAX_PHOTO_CHARS, MAX_UNIONS, SCHEMA_VERSION } from './types';
-import { DATE_MAX, NAME_MAX, NOTES_MAX, OCCUPATION_MAX, PLACE_MAX, displayName } from './model';
+import { DATE_MAX, NAME_MAX, NOTES_MAX, OCCUPATION_MAX, PLACE_MAX, displayName, familyKey } from './model';
 
 export type ValidationResult = { ok: true; project: FamilyProject } | { ok: false; error: string };
 
@@ -125,6 +125,31 @@ function validateUnions(raw: unknown, people: Person[]): Union[] {
   });
 }
 
+/** Largest number of folded families kept on a project. */
+const MAX_COLLAPSED_FAMILIES = 600;
+
+/**
+ * Folded-branch view state. Unknown, malformed or stale keys (no union with children has that
+ * parent set any more) are dropped silently so older projects and imports stay valid.
+ */
+function validateCollapsedFamilies(raw: unknown, unions: Union[]): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) fail('Folded families must be a list.');
+  const parentsWithChildren = new Set<string>();
+  for (const union of unions) {
+    if (union.children.length > 0) parentsWithChildren.add(familyKey(union.partners));
+  }
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (typeof entry !== 'string' || seen.has(entry) || !parentsWithChildren.has(entry)) continue;
+    seen.add(entry);
+    out.push(entry);
+    if (out.length >= MAX_COLLAPSED_FAMILIES) break;
+  }
+  return out;
+}
+
 /** Detect ancestry loops, returning a readable error or null. */
 function findAncestryLoop(people: Person[], unions: Union[]): string | null {
   const parentUnion = new Map<string, Union>();
@@ -169,6 +194,7 @@ export function validateProject(input: unknown): ValidationResult {
     const description = str(r.description, 'Project description', 600);
     const people = validatePeople(r.people, now);
     const unions = validateUnions(r.unions, people);
+    const collapsedFamilies = validateCollapsedFamilies(r.collapsedFamilies, unions);
 
     const loop = findAncestryLoop(people, unions);
     if (loop) fail(loop);
@@ -181,6 +207,7 @@ export function validateProject(input: unknown): ValidationResult {
       description,
       people,
       unions,
+      collapsedFamilies,
       createdAt: timeOf(r.createdAt, now),
       updatedAt: timeOf(r.updatedAt, now),
       revision: Number.isInteger(r.revision) && (r.revision as number) > 0 ? (r.revision as number) : 1,

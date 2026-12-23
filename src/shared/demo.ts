@@ -112,6 +112,7 @@ export function createDemoProject(name = DEMO_PROJECT_NAME): FamilyProject {
     description: DEMO_PROJECT_DESCRIPTION,
     people,
     unions,
+    collapsedFamilies: [],
     createdAt: now,
     updatedAt: now,
     revision: 1,

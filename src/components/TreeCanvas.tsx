@@ -41,6 +41,7 @@ interface TreeCanvasProps {
   onSelect: (personId: string, source: 'canvas') => void;
   onSelectUnion: (unionId: string) => void;
   onOpenMenu: (personId: string, anchor: { x: number; y: number }) => void;
+  onToggleFamily: (familyKey: string) => void;
   onBackgroundClick: () => void;
   onDoubleClickPerson?: (personId: string) => void;
 }
@@ -179,7 +180,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 export const TreeCanvas = forwardRef<TreeCanvasHandle, TreeCanvasProps>(function TreeCanvas(
-  { project, layout, svg, selectedId, fitRightInset = 0, onSelect, onSelectUnion, onOpenMenu, onBackgroundClick, onDoubleClickPerson },
+  { project, layout, svg, selectedId, fitRightInset = 0, onSelect, onSelectUnion, onOpenMenu, onToggleFamily, onBackgroundClick, onDoubleClickPerson },
   ref,
 ) {
   void selectedId;
@@ -520,6 +521,12 @@ export const TreeCanvas = forwardRef<TreeCanvasHandle, TreeCanvasProps>(function
       if (id) onOpenMenu(id, { x: rect.right - 4, y: rect.bottom + 2 });
       return;
     }
+    const toggleElement = target.closest?.('[data-action="toggle-family"]');
+    if (toggleElement) {
+      const key = toggleElement.getAttribute('data-family-key');
+      if (key) onToggleFamily(key);
+      return;
+    }
     const unionElement = target.closest?.('[data-union-id]');
     if (unionElement) {
       const id = unionElement.getAttribute('data-union-id');
@@ -548,7 +555,7 @@ export const TreeCanvas = forwardRef<TreeCanvasHandle, TreeCanvasProps>(function
   const handleDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
     const target = event.target as Element;
     const node = target.closest?.('[data-person-id]');
-    if (node && !target.closest?.('[data-action="menu"]')) {
+    if (node && !target.closest?.('[data-action="menu"]') && !target.closest?.('[data-action="toggle-family"]')) {
       const id = node.getAttribute('data-person-id');
       if (id) onDoubleClickPerson?.(id);
     }

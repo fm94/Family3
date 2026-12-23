@@ -19,6 +19,14 @@ import {
 } from '../shared/layout';
 import { renderTreeSvg } from '../shared/render';
 import {
+  collapsedKeysHiding,
+  expandFamilies,
+  familyToggles,
+  hiddenPeopleFor,
+  toggleCollapsedFamily,
+  visibleProject,
+} from '../shared/collapse';
+import {
   addChild,
   addChildren,
   addParent,
@@ -263,25 +271,38 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
   const activeLayoutMode = LAYOUT_MODES.find((option) => option.id === layoutMode) ?? LAYOUT_MODES[0];
 
   /* Layout only depends on family topology and the chosen arrangement mode, so typing names
-     never re-runs it. */
-  const topologyKey = layoutTopologyKey(project);
+     never re-runs it. Folded families are cut out of the project the diagram is built from, so
+     the remaining families close up and the whole tree is laid out again. */
+  const foldedSignature = (project.collapsedFamilies ?? []).join('|');
+  const viewProject = useMemo(() => visibleProject(project), [project, foldedSignature]);
+  const viewTopologyKey = layoutTopologyKey(viewProject);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const layout: FamilyLayout = useMemo(() => buildLayout(project, layoutMode), [topologyKey, layoutMode]);
+  const layout: FamilyLayout = useMemo(
+    () => buildLayout(viewProject, layoutMode),
+    [viewTopologyKey, foldedSignature, layoutMode],
+  );
+  const toggles = useMemo(() => familyToggles(project, layout), [project, layout, foldedSignature]);
+  const hiddenCount = project.people.length - viewProject.people.length;
   const svg = useMemo(
     () =>
       layout.empty
         ? ''
-        : renderTreeSvg(project, layout, { interactive: true, selectedId, selectedUnionId }),
-    [project, layout, selectedId, selectedUnionId],
+        : renderTreeSvg(viewProject, layout, {
+            interactive: true,
+            selectedId,
+            selectedUnionId,
+            familyToggles: toggles,
+          }),
+    [viewProject, layout, selectedId, selectedUnionId, toggles],
   );
 
-  const selectedPerson = selectedId ? project.people.find((person) => person.id === selectedId) ?? null : null;
+  const selectedPerson = selectedId ? viewProject.people.find((person) => person.id === selectedId) ?? null : null;
   const selectedLink = useMemo(() => {
     if (!selectedUnionId) return null;
     const union = layout.unions.find((item) => item.id === selectedUnionId);
     if (!union) return null;
     const nameOf = (id: string) => {
-      const person = project.people.find((item) => item.id === id);
+      const person = viewProject.people.find((item) => item.id === id);
       return person ? displayName(person) : 'Unknown';
     };
     const partners = union.partners.map(nameOf);
@@ -295,23 +316,23 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
           ? 'Partners'
           : `Parent of ${shown.join(', ')}${more > 0 ? ` +${more} more` : ''}`,
     };
-  }, [layout, project.people, selectedUnionId]);
+  }, [layout, viewProject.people, selectedUnionId]);
   const selectedLinkRef = useRef<typeof selectedLink>(null);
   selectedLinkRef.current = selectedLink;
-  const menuPerson = menu ? project.people.find((person) => person.id === menu.personId) ?? null : null;
+  const menuPerson = menu ? viewProject.people.find((person) => person.id === menu.personId) ?? null : null;
   const fitRightInset = isDesktop && selectedPerson ? PANEL_INSET : 0;
 
-  const peopleCount = project.people.length;
-  const livingCount = project.people.filter((person) => !person.deceased).length;
+  const peopleCount = viewProject.people.length;
+  const livingCount = viewProject.people.filter((person) => !person.deceased).length;
   const deceasedCount = peopleCount - livingCount;
   const generations = layout.empty ? 0 : layout.maxLevel + 1;
 
-  /* Keep selection/menu valid after undo, delete, or loading another version. */
+  /* Keep selection/menu valid after undo, delete, folding a branch, or loading another version. */
   useEffect(() => {
-    if (selectedId && !project.people.some((person) => person.id === selectedId)) setSelectedId(null);
+    if (selectedId && !layout.people.has(selectedId)) setSelectedId(null);
     if (selectedUnionId && !layout.unions.some((union) => union.id === selectedUnionId)) setSelectedUnionId(null);
-    if (menu && !project.people.some((person) => person.id === menu.personId)) setMenu(null);
-  }, [project.people, selectedId, selectedUnionId, layout, menu]);
+    if (menu && !layout.people.has(menu.personId)) setMenu(null);
+  }, [selectedId, selectedUnionId, layout, menu]);
 
   /* Execute focus requests once the new layout has rendered. */
   useEffect(() => {
@@ -340,6 +361,27 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
     }, 55);
     return () => window.clearTimeout(timer);
   }, [layoutMode, isDesktop]);
+
+  /* Folding or unfolding a branch regenerates the tree — bring the new arrangement into view. */
+  const lastFoldedSignatureRef = useRef(foldedSignature);
+  useEffect(() => {
+    if (lastFoldedSignatureRef.current === foldedSignature) return;
+    lastFoldedSignatureRef.current = foldedSignature;
+    const timer = window.setTimeout(() => {
+      treeRef.current?.fit({
+        rightInset: isDesktop && selectedIdRef.current ? PANEL_INSET : 0,
+        animate: true,
+        minZoom: 0,
+      });
+    }, 55);
+    return () => window.clearTimeout(timer);
+  }, [foldedSignature, isDesktop]);
+
+  const handleShowAllFamilies = useCallback(() => {
+    if ((store.projectRef.current.collapsedFamilies ?? []).length === 0) return;
+    store.mutate((current) => ({ ...current, collapsedFamilies: [] }));
+    showToast('All folded branches are shown again.', { tone: 'success' });
+  }, [store, showToast]);
 
   const changeLayoutMode = (next: LayoutMode): void => {
     setLayoutMode(next);
@@ -374,6 +416,9 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
 
   const selectPerson = useCallback(
     (personId: string, options: { center?: boolean; zoom?: number; animate?: boolean } = {}) => {
+      // A person picked from search or the inspector may sit in a folded branch: open it first.
+      const hiding = collapsedKeysHiding(store.projectRef.current, personId);
+      if (hiding.length > 0) store.mutate((current) => expandFamilies(current, hiding));
       setMenu(null);
       setSelectedUnionId(null);
       setSelectedId(personId);
@@ -386,7 +431,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
         });
       }
     },
-    [],
+    [store],
   );
 
   const handleRename = useCallback(
@@ -450,6 +495,28 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
     setSelectedId(null);
     setSelectedUnionId(unionId);
   }, []);
+
+  const handleToggleFamily = useCallback(
+    (familyKey: string) => {
+      const current = store.projectRef.current;
+      const folding = !(current.collapsedFamilies ?? []).includes(familyKey);
+      const hidden = folding ? hiddenPeopleFor(current, [familyKey]).size : 0;
+      store.mutate((projectNow) => toggleCollapsedFamily(projectNow, familyKey));
+      setMenu(null);
+      setSelectedUnionId(null);
+      if (folding) {
+        showToast(
+          hidden > 0
+            ? `Folded ${hidden} ${hidden === 1 ? 'person' : 'people'} away — the tree was redrawn.`
+            : 'Branch folded — the tree was redrawn.',
+          { tone: 'success' },
+        );
+      } else {
+        showToast('Branch shown again.', { tone: 'success' });
+      }
+    },
+    [store, showToast],
+  );
 
   const openAdd = useCallback((addKind: AddKind, anchorId?: string) => {
     setMenu(null);
@@ -926,6 +993,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
           onSelect={handleCanvasSelect}
           onSelectUnion={handleUnionSelect}
           onOpenMenu={handleOpenMenu}
+          onToggleFamily={handleToggleFamily}
           onBackgroundClick={handleBackgroundClick}
           onDoubleClickPerson={handleDoubleClickPerson}
         />
@@ -973,6 +1041,19 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
                 </select>
                 <Icon name="chevronDown" size={14} />
               </label>
+              {hiddenCount > 0 && (
+                <button
+                  type="button"
+                  className="canvas-show-all"
+                  onClick={handleShowAllFamilies}
+                  title="Show every folded branch again"
+                  aria-label={`Show all folded branches (${hiddenCount} hidden) on this tree`}
+                >
+                  <Icon name="eye" size={15} />
+                  <span>Show all</span>
+                  <span className="canvas-show-all-count">{hiddenCount} hidden</span>
+                </button>
+              )}
             </div>
 
             <div
@@ -1159,7 +1240,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
       )}
       {modal?.kind === 'export' && (
         <ExportModal
-          project={project}
+          project={viewProject}
           layout={layout}
           initialFanPersonId={selectedId}
           onClose={() => setModal(null)}
