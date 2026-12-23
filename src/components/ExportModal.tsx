@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { FamilyProject } from '../shared/types';
+import type { FamilyProject, Person } from '../shared/types';
 import type { FamilyLayout } from '../shared/layout';
 import type { ExportFormat } from '../shared/exportPlan';
 import { computeExportPlan } from '../shared/exportPlan';
@@ -9,12 +9,23 @@ import {
   detectRasterLimits,
   downloadBlob,
   exportFamilyTree,
+  exportFanChart,
   type ExportResult,
 } from '../lib/exportClient';
+import {
+  FAN_CHART_HEIGHT,
+  FAN_CHART_WIDTH,
+  buildAncestorFan,
+  type FanGenerationsOption,
+} from '../shared/fanChart';
+import { displayName, initialsOf } from '../shared/model';
+import { cardLifespan } from '../shared/dates';
 
 interface ExportModalProps {
   project: FamilyProject;
   layout: FamilyLayout;
+  /** Selected editor person (if any) becomes the initial fan-chart focus. */
+  initialFanPersonId?: string | null;
   onClose: () => void;
   onExported: (result: ExportResult) => void;
 }
@@ -38,16 +49,28 @@ const SCALES = [
   { value: 3, label: '3×', hint: 'Maximum' },
 ];
 
-export function ExportModal({ project, layout, onClose, onExported }: ExportModalProps) {
+export function ExportModal({ project, layout, initialFanPersonId, onClose, onExported }: ExportModalProps) {
+  const [view, setView] = useState<'tree' | 'fan'>('tree');
   const [format, setFormat] = useState<ExportFormat>('png');
   const [scale, setScale] = useState(2);
   const [includeChrome, setIncludeChrome] = useState(true);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [fanGenerations, setFanGenerations] = useState<FanGenerationsOption>('all');
+  const initialFocusId =
+    initialFanPersonId && project.people.some((person) => person.id === initialFanPersonId)
+      ? initialFanPersonId
+      : (project.people[0]?.id ?? '');
+  const [focusPersonId, setFocusPersonId] = useState<string>(initialFocusId);
+  const [personQuery, setPersonQuery] = useState<string>(() => {
+    const initial = project.people.find((person) => person.id === initialFocusId);
+    return initial ? displayName(initial) : '';
+  });
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const limits = useMemo(() => detectRasterLimits(), []);
-  const plans = useMemo(
+  const treePlans = useMemo(
     () => ({
       png: computeExportPlan(layout, { format: 'png', scale, includeChrome }, limits),
       pdf: computeExportPlan(layout, { format: 'pdf', scale, includeChrome }, limits),
@@ -55,7 +78,50 @@ export function ExportModal({ project, layout, onClose, onExported }: ExportModa
     }),
     [layout, scale, includeChrome, limits],
   );
+  const fanPlans = useMemo(() => {
+    const fanLayout = { width: FAN_CHART_WIDTH, height: FAN_CHART_HEIGHT };
+    return {
+      png: computeExportPlan(fanLayout, { format: 'png', scale, includeChrome: false }, limits),
+      pdf: computeExportPlan(fanLayout, { format: 'pdf', scale, includeChrome: false }, limits),
+      svg: computeExportPlan(fanLayout, { format: 'svg', scale: 1, includeChrome: false }, limits),
+    };
+  }, [scale, limits]);
+  const plans = view === 'fan' ? fanPlans : treePlans;
   const plan = plans[format];
+
+  const focusPerson = useMemo(
+    () => project.people.find((person) => person.id === focusPersonId) ?? null,
+    [project.people, focusPersonId],
+  );
+  const fanData = useMemo(() => {
+    if (!focusPersonId || !project.people.some((person) => person.id === focusPersonId)) return null;
+    try {
+      return buildAncestorFan(project, focusPersonId, { generations: fanGenerations });
+    } catch {
+      return null;
+    }
+  }, [project, focusPersonId, fanGenerations]);
+  const filteredPeople = useMemo(() => {
+    const query = personQuery.trim().toLowerCase();
+    const matches = project.people.filter((person) => {
+      if (!query) return true;
+      const name = displayName(person).toLowerCase();
+      return (
+        name.includes(query) ||
+        person.givenName.toLowerCase().includes(query) ||
+        person.familyName.toLowerCase().includes(query)
+      );
+    });
+    return [...matches].sort((a, b) => displayName(a).localeCompare(displayName(b))).slice(0, 60);
+  }, [project.people, personQuery]);
+
+  const choosePerson = (person: Person): void => {
+    setFocusPersonId(person.id);
+    setPersonQuery(displayName(person));
+    setPickerOpen(false);
+    setError(null);
+  };
+
 
   const formatMetric = (id: ExportFormat): string => {
     const candidate = plans[id];
@@ -74,6 +140,17 @@ export function ExportModal({ project, layout, onClose, onExported }: ExportModa
     setError(null);
     setProgress('Preparing export…');
     try {
+      if (view === 'fan') {
+        if (!fanData) throw new Error('Choose a person to centre the fan chart first.');
+        const result = await exportFanChart(
+          fanData,
+          { format, scale, includeChrome: false },
+          { onProgress: setProgress },
+        );
+        downloadBlob(result.blob, result.filename);
+        onExported(result);
+        return;
+      }
       const result = await exportFamilyTree(
         project,
         layout,
@@ -88,19 +165,179 @@ export function ExportModal({ project, layout, onClose, onExported }: ExportModa
     }
   };
 
-  const exportLabel = format === 'png' ? 'Export PNG' : format === 'pdf' ? 'Export PDF' : 'Export SVG';
+  const exportLabel =
+    view === 'fan'
+      ? `Export fan ${format === 'png' ? 'PNG' : format === 'pdf' ? 'PDF' : 'SVG'}`
+      : format === 'png'
+        ? 'Export PNG'
+        : format === 'pdf'
+          ? 'Export PDF'
+          : 'Export SVG';
 
   return (
     <Modal
-      title="Export your family tree"
-      eyebrow="KEEP A COPY"
-      subtitle="Choose a format and quality. Everything is rendered right here in your browser — nothing leaves your server."
+      title={view === 'fan' ? 'Export an ancestor fan chart' : 'Export your family tree'}
+      eyebrow={view === 'fan' ? 'ANCESTOR FAN' : 'KEEP A COPY'}
+      subtitle={
+        view === 'fan'
+          ? 'Pick any person in the tree. We trace their parents, grandparents and earlier ancestors up every branch, then draw a keepsake fan with Dad’s side on the left and Mom’s side on the right.'
+          : 'Choose a format and quality. Everything is rendered right here in your browser — nothing leaves your server.'
+      }
       onClose={onClose}
       size="lg"
       dismissible={!busy}
       className="export-modal"
     >
       <div className="export-body">
+        <div className="export-view-tabs" role="tablist" aria-label="What to export">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'tree'}
+            className={`export-view-tab ${view === 'tree' ? 'is-active' : ''}`}
+            data-testid="export-view-tree"
+            onClick={() => {
+              setView('tree');
+              setError(null);
+            }}
+            disabled={busy}
+          >
+            <Icon name="focus" size={16} />
+            Whole family tree
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'fan'}
+            className={`export-view-tab ${view === 'fan' ? 'is-active' : ''}`}
+            data-testid="export-view-fan"
+            onClick={() => {
+              setView('fan');
+              setError(null);
+            }}
+            disabled={busy}
+          >
+            <Icon name="sparkles" size={16} />
+            Ancestor fan chart
+          </button>
+        </div>
+
+        {view === 'fan' && (
+          <fieldset className="export-fieldset fan-export-fieldset">
+            <legend className="field-label">Person at the centre</legend>
+            <div className="fan-picker">
+              <div className="fan-picker-field">
+                <Icon name="search" size={17} />
+                <input
+                  type="text"
+                  role="combobox"
+                  aria-expanded={pickerOpen}
+                  aria-controls="fan-person-list"
+                  aria-autocomplete="list"
+                  aria-label="Person at the centre"
+                  data-testid="fan-person-input"
+                  placeholder="Search a person by name…"
+                  autoComplete="off"
+                  value={personQuery}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setPersonQuery(next);
+                    setPickerOpen(true);
+                    setError(null);
+                    if (!focusPerson || next.trim().toLowerCase() !== displayName(focusPerson).toLowerCase()) {
+                      setFocusPersonId('');
+                    }
+                  }}
+                  onFocus={() => setPickerOpen(true)}
+                  onBlur={() => window.setTimeout(() => setPickerOpen(false), 120)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'ArrowDown') {
+                      event.preventDefault();
+                      setPickerOpen(true);
+                    } else if (event.key === 'Enter' && pickerOpen && filteredPeople.length > 0) {
+                      event.preventDefault();
+                      choosePerson(filteredPeople[0] as Person);
+                    } else if (event.key === 'Escape' && pickerOpen) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setPickerOpen(false);
+                    }
+                  }}
+                />
+                {focusPerson && (
+                  <span className="fan-picker-avatar" aria-hidden="true">
+                    {focusPerson.photo ? <img src={focusPerson.photo} alt="" /> : initialsOf(focusPerson)}
+                  </span>
+                )}
+              </div>
+              {pickerOpen && (
+                <div
+                  className="fan-picker-list"
+                  id="fan-person-list"
+                  role="listbox"
+                  onMouseDown={(event) => event.preventDefault()}
+                >
+                  {filteredPeople.length === 0 ? (
+                    <div className="fan-picker-empty">No people match “{personQuery.trim()}”.</div>
+                  ) : (
+                    filteredPeople.map((person) => (
+                      <button
+                        key={person.id}
+                        type="button"
+                        role="option"
+                        aria-selected={person.id === focusPersonId}
+                        className={`fan-picker-option ${person.id === focusPersonId ? 'is-selected' : ''}`}
+                        data-testid={`fan-person-option-${person.id}`}
+                        onClick={() => choosePerson(person)}
+                      >
+                        <span className="fan-picker-option-avatar" aria-hidden="true">
+                          {person.photo ? <img src={person.photo} alt="" /> : initialsOf(person)}
+                        </span>
+                        <span className="fan-picker-option-text">
+                          <strong>{displayName(person)}</strong>
+                          <small>{cardLifespan(person)}</small>
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="fan-picker-row">
+              <div className="fan-summary" data-testid="fan-summary">
+                {focusPerson
+                  ? fanData
+                    ? fanData.generations === 0
+                      ? 'No recorded parents yet — the fan will show this person at the centre.'
+                      : `${fanData.generations} generation${fanData.generations === 1 ? '' : 's'} above · ${fanData.totalAncestors} ancestor${fanData.totalAncestors === 1 ? '' : 's'}${fanData.truncated ? ' · deepest branches capped' : ''}`
+                    : 'Search and pick a person from the list.'
+                  : 'Search and pick a person from the list.'}
+              </div>
+              <label className="fan-depth-control">
+                <span>Generations</span>
+                <select
+                  data-testid="fan-depth-select"
+                  value={fanGenerations === 'all' ? 'all' : String(fanGenerations)}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setFanGenerations(value === 'all' ? 'all' : Number(value));
+                    setError(null);
+                  }}
+                  disabled={busy}
+                >
+                  <option value="all">All ancestors</option>
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((count) => (
+                    <option key={count} value={count}>
+                      {count}
+                    </option>
+                  ))}
+                </select>
+                <Icon name="chevronDown" size={14} />
+              </label>
+            </div>
+          </fieldset>
+        )}
+
         <fieldset className="export-fieldset">
           <legend className="field-label">Format</legend>
           <div className="format-grid" role="radiogroup" aria-label="Export format">
@@ -142,7 +379,7 @@ export function ExportModal({ project, layout, onClose, onExported }: ExportModa
         {format !== 'svg' && (
           <fieldset className="export-fieldset">
             <legend className="field-label">
-              {format === 'pdf' ? 'Poster image quality' : 'Resolution'}
+              {view === 'fan' ? 'Image quality' : format === 'pdf' ? 'Poster image quality' : 'Resolution'}
             </legend>
             <div className="scale-row">
               <div className="segmented segmented--scale" role="radiogroup" aria-label="Export resolution">
@@ -186,6 +423,7 @@ export function ExportModal({ project, layout, onClose, onExported }: ExportModa
           </fieldset>
         )}
 
+        {view === 'tree' && (
         <div className="export-option-row">
           <div className="export-option-text">
             <strong>Poster framing</strong>
@@ -203,13 +441,20 @@ export function ExportModal({ project, layout, onClose, onExported }: ExportModa
             <span className="switch-thumb" />
           </button>
         </div>
+        )}
 
         <p className="export-note">
-          {format === 'pdf'
-            ? 'PDF exports as one large poster page (up to 200 inches) at print quality. Print with “fit to page” for A4 or Letter.'
-            : format === 'svg'
-              ? 'SVG keeps every line, colour and letter as vectors. Fonts and photos are embedded, and some design tools may edit the text.'
-              : 'PNG files have a warm paper background and work anywhere. For very large trees, export at 2× or 3× for sharper zooming.'}
+          {view === 'fan'
+            ? format === 'pdf'
+              ? 'PDF exports as one landscape fan-chart page at print quality. Print with “fit to page” for A4 or Letter.'
+              : format === 'svg'
+                ? 'SVG keeps every arc, label, photo and dashed placeholder as vectors. Fonts and photos are embedded.'
+                : 'PNG files include the warm paper background, dotted texture, side legend and footer. Choose 2× or 3× for a crisp keepsake print.'
+            : format === 'pdf'
+              ? 'PDF exports as one large poster page (up to 200 inches) at print quality. Print with “fit to page” for A4 or Letter.'
+              : format === 'svg'
+                ? 'SVG keeps every line, colour and letter as vectors. Fonts and photos are embedded, and some design tools may edit the text.'
+                : 'PNG files have a warm paper background and work anywhere. For very large trees, export at 2× or 3× for sharper zooming.'}
         </p>
 
         {busy && (
@@ -238,7 +483,7 @@ export function ExportModal({ project, layout, onClose, onExported }: ExportModa
           type="button"
           className="btn btn-primary btn-export"
           onClick={() => void handleExport()}
-          disabled={busy || layout.empty}
+          disabled={busy || (view === 'fan' ? !fanData : layout.empty)}
           data-testid="export-submit"
         >
           {busy ? <span className="spinner spinner--sm" aria-hidden="true" /> : <Icon name="download" size={18} />}

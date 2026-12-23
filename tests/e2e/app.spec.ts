@@ -478,6 +478,77 @@ test('switches between generations, compact families and centered tree layouts, 
   await expect.poll(readTransform).toBe(generationTransform);
 });
 
+test('exports an ancestor fan chart for any chosen person as a PNG or SVG keepsake', async ({ page, request }, testInfo) => {
+  test.skip(testInfo.project.name === 'mobile', 'Full-size fan downloads are exercised on desktop.');
+
+  const name = uniqueName('E2E Fan');
+  const project = await apiCreate(request, { template: 'demo', name });
+  await page.goto(`/project/${project.id}`, { waitUntil: 'networkidle' });
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+
+  await page.locator('.topbar-export').click();
+  const modal = page.locator('.export-modal');
+  await expect(modal).toBeVisible();
+  await page.locator('[data-testid="export-view-fan"]').click();
+  await expect(modal).toContainText('Export an ancestor fan chart');
+  await expect(page.locator('[data-testid="export-view-fan"]')).toHaveAttribute('aria-selected', 'true');
+
+  const input = page.locator('[data-testid="fan-person-input"]');
+  await input.fill('Luca');
+  const option = page.locator('[data-testid="fan-person-option-demo_luca"]');
+  await expect(option).toBeVisible();
+  await option.click();
+  await expect(input).toHaveValue('Luca Novák');
+  await expect(page.locator('[data-testid="fan-summary"]')).toContainText('2 generations above · 6 ancestors');
+  await expect(modal.locator('[data-testid="metric-png"]')).toContainText('4,800 × 3,440 px');
+
+  // Depth control recomputes the fan; back to all ancestors for export.
+  await page.locator('[data-testid="fan-depth-select"]').selectOption('1');
+  await expect(page.locator('[data-testid="fan-summary"]')).toContainText('1 generation above · 2 ancestors');
+  await page.locator('[data-testid="fan-depth-select"]').selectOption('all');
+  await expect(page.locator('[data-testid="fan-summary"]')).toContainText('2 generations above · 6 ancestors');
+
+  // Pick a sibling with no parents recorded to verify the empty-fan state stays exportable.
+  await input.fill('Giuseppe');
+  await page.locator('[data-testid="fan-person-option-demo_giuseppe"]').click();
+  await expect(page.locator('[data-testid="fan-summary"]')).toContainText('No recorded parents yet');
+  await expect(page.locator('[data-testid="export-submit"]')).toBeEnabled();
+  await input.fill('Luca');
+  await page.locator('[data-testid="fan-person-option-demo_luca"]').click();
+
+  const pngDownload = page.waitForEvent('download', { timeout: 60_000 });
+  await page.locator('[data-testid="export-submit"]').click();
+  const png = await pngDownload;
+  const pngPath = await png.path();
+  expect(pngPath).toBeTruthy();
+  const pngBuffer = fs.readFileSync(pngPath as string);
+  await expect(modal).toHaveCount(0, { timeout: 15_000 });
+  expect(png.suggestedFilename()).toMatch(/-ancestor-fan-.*\.png$/);
+  expect(pngBuffer.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  expect(pngBuffer.readUInt32BE(16)).toBe(4800);
+  expect(pngBuffer.readUInt32BE(20)).toBe(3440);
+  expect(pngBuffer.length).toBeGreaterThan(80_000);
+
+  // SVG export keeps the fan vector and labels.
+  await page.locator('.topbar-export').click();
+  await expect(page.locator('.export-modal')).toBeVisible();
+  await page.locator('[data-testid="export-view-fan"]').click();
+  await page.locator('[data-testid="format-card-svg"], .format-card[data-format="svg"]').click();
+  const svgInput = page.locator('[data-testid="fan-person-input"]');
+  await svgInput.fill('Luca');
+  await page.locator('[data-testid="fan-person-option-demo_luca"]').click();
+  const svgDownload = page.waitForEvent('download', { timeout: 60_000 });
+  await page.locator('[data-testid="export-submit"]').click();
+  const svg = await svgDownload;
+  const svgText = fs.readFileSync((await svg.path()) as string, 'utf8');
+  expect(svg.suggestedFilename()).toMatch(/-ancestor-fan-.*\.svg$/);
+  expect(svgText).toContain('<svg');
+  expect(svgText).toContain('Ancestors of Luca Novák');
+  expect(svgText).toContain('Petr Novák');
+  expect(svgText).toContain('Jiří Novák');
+  expect(svgText).toContain('Dad’s side');
+});
+
 test('exports a print-ready PNG, a one-page PDF poster and an SVG vector file', async ({ page, request }, testInfo) => {
   test.skip(testInfo.project.name === 'mobile', 'Full-size downloads are exercised on desktop.');
 

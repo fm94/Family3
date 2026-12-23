@@ -12,6 +12,13 @@ import {
   type RasterLimits,
 } from '../shared/exportPlan';
 import { renderExportSvg } from '../shared/render';
+import {
+  FAN_CHART_HEIGHT,
+  FAN_CHART_WIDTH,
+  renderFanChartSvg,
+  type FanChartData,
+} from '../shared/fanChart';
+import { displayName } from '../shared/model';
 import { sanitizeFilename } from '../shared/dates';
 
 const LATIN_EXT =
@@ -254,4 +261,91 @@ export async function exportFamilyTree(
   }
   const detail = lastError instanceof Error ? lastError.message : 'Unknown rendering error';
   throw new Error(`The export did not finish (${detail}). Try a smaller scale or export as SVG.`);
+}
+
+/**
+ * Render an ancestor fan chart as PNG, single-page PDF or SVG. The fan keeps its own header,
+ * side legend and footer, so it always fills the whole logical canvas.
+ */
+export async function exportFanChart(
+  data: FanChartData,
+  settings: ExportSettings,
+  options: ExportTaskOptions = {},
+): Promise<ExportResult> {
+  const limits = options.limits ?? detectRasterLimits();
+  let plan = computeExportPlan(
+    { width: FAN_CHART_WIDTH, height: FAN_CHART_HEIGHT },
+    { format: settings.format, scale: settings.scale, includeChrome: false },
+    limits,
+  );
+  const slug = `${sanitizeFilename(data.projectName)}-ancestor-fan-${sanitizeFilename(displayName(data.focus))}`;
+  const exportedAt = options.exportedAt ?? new Date();
+  options.onProgress?.('Preparing fonts…');
+  const fontCss = await loadExportFontCss();
+  options.onProgress?.('Drawing the ancestor fan…');
+  const rendered = renderFanChartSvg(data, { fontCss, exportedAt });
+
+  if (settings.format === 'svg') {
+    return {
+      blob: new Blob([rendered.svg], { type: 'image/svg+xml;charset=utf-8' }),
+      filename: `${slug}.svg`,
+      plan,
+    };
+  }
+
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      if (plan.format === 'png') {
+        options.onProgress?.(
+          attempt === 0
+            ? 'Rendering high-resolution fan chart…'
+            : `Rendering at a safer size (attempt ${attempt + 1})…`,
+        );
+        const canvas = await drawSvgToCanvas(rendered.svg, rendered.width, rendered.height, plan.pixelWidth, plan.pixelHeight);
+        try {
+          const blob = await canvasToPngBlob(canvas);
+          return {
+            blob,
+            filename: `${slug}.png`,
+            plan,
+            widthPx: plan.pixelWidth,
+            heightPx: plan.pixelHeight,
+          };
+        } finally {
+          canvas.width = 1;
+          canvas.height = 1;
+        }
+      }
+
+      options.onProgress?.(
+        attempt === 0
+          ? 'Rendering fan chart poster…'
+          : `Rendering at a safer size (attempt ${attempt + 1})…`,
+      );
+      const canvas = await drawSvgToCanvas(rendered.svg, rendered.width, rendered.height, plan.pixelWidth, plan.pixelHeight);
+      let dataUrl: string;
+      try {
+        dataUrl = canvas.toDataURL('image/jpeg', 0.93);
+      } finally {
+        canvas.width = 1;
+        canvas.height = 1;
+      }
+      if (!dataUrl.startsWith('data:image/jpeg')) throw new Error('The fan chart image could not be encoded.');
+      options.onProgress?.('Building PDF…');
+      const blob = await buildPdf(dataUrl, plan, data.projectName);
+      return {
+        blob,
+        filename: `${slug}.pdf`,
+        plan,
+        widthPx: plan.pixelWidth,
+        heightPx: plan.pixelHeight,
+      };
+    } catch (error) {
+      lastError = error;
+      if (attempt < 3) plan = shrinkPlan(plan, 0.72);
+    }
+  }
+  const detail = lastError instanceof Error ? lastError.message : 'Unknown rendering error';
+  throw new Error(`The fan chart export did not finish (${detail}). Try a smaller scale or export as SVG.`);
 }

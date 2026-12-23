@@ -22,6 +22,11 @@ const TIPS: Array<{ icon: IconName; title: string; body: string }> = [
     body: 'Use the Layout menu above the tree to switch arrangements at any time. Generations is the classic row chart. Compact families ignores generation rows: every parent and its children are grouped into a wrapped family cluster, and the clusters are packed together with links between them. Centered tree also ignores generations and packs the whole family around one compact centre. Your choice is remembered in this browser, and exports always use the arrangement currently on screen.',
   },
   {
+    icon: 'image',
+    title: 'Export an ancestor fan chart',
+    body: 'Open Export and switch to Ancestor fan chart. Search for any person in the tree and Rootline traces their parents, grandparents and earlier ancestors up every branch. Dad’s side sits in blue on the left of the semicircular fan, Mom’s side in terracotta on the right, one ring per generation, with names and years, photos where available and dashed placeholders for missing parents. Choose All ancestors (the default, up to nine rings) or limit the Generations menu, then export PNG, PDF or SVG.',
+  },
+  {
     icon: 'save',
     title: 'Saved as you go',
     body: 'Every change is written to your own server within a second. The status under the tree name shows whether everything is saved, and Undo (Ctrl/⌘ Z) covers up to 80 steps.',

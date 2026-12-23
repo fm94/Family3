@@ -1158,7 +1158,13 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
         />
       )}
       {modal?.kind === 'export' && (
-        <ExportModal project={project} layout={layout} onClose={() => setModal(null)} onExported={handleExported} />
+        <ExportModal
+          project={project}
+          layout={layout}
+          initialFanPersonId={selectedId}
+          onClose={() => setModal(null)}
+          onExported={handleExported}
+        />
       )}
       {modal?.kind === 'help' && <HelpModal onClose={() => setModal(null)} />}
       {confirmDialog}
