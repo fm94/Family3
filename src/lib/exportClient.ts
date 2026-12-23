@@ -383,10 +383,10 @@ export async function exportTimeline(
   settings: ExportSettings,
   options: ExportTaskOptions = {},
 ): Promise<ExportResult> {
-  const data = buildTimeline(project);
+  const exportedAt = options.exportedAt ?? new Date();
+  const data = buildTimeline(project, { today: exportedAt });
   if (data.entries.length === 0) throw new Error(t('client.timelineNeedDates'));
   const slug = `${sanitizeFilename(project.name)}-life-timeline`;
-  const exportedAt = options.exportedAt ?? new Date();
   options.onProgress?.(t('client.preparingFonts'));
   const fontCss = await loadExportFontCss();
   options.onProgress?.(t('client.drawingTimeline'));

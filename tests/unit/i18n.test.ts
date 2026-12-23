@@ -269,16 +269,53 @@ describe('French rendering of shared modules', () => {
     expect(fanSvg).toContain('Exporté le 23 décembre 2026');
     expect(fanSvg).not.toContain('Dad’s side');
 
-    const timeline = buildTimeline(demo);
-    const sheet = renderTimelineSvg(timeline, { exportedAt: new Date('2019-06-01T10:00:00Z') });
+    const timeline = buildTimeline(demo, { today: FIXED_DATE });
+    const sheet = renderTimelineSvg(timeline, { exportedAt: FIXED_DATE });
     expect(sheet.svg).toContain('FRISE CHRONOLOGIQUE');
-    expect(sheet.svg).toContain('35 personnes sur 35 avec une année de naissance ou de décès · 1918–2020 · 5 durées de vie, 30 dates uniques');
+    expect(sheet.svg).toContain('35 personnes sur 35 avec une année de naissance ou de décès · 1918–2020 · 5 durées de vie · 30 en cours');
     expect(sheet.svg).toContain('Durée de vie');
-    expect(sheet.svg).toContain('Date unique');
+    expect(sheet.svg).toContain('En cours');
+    expect(sheet.svg).toContain('Naissance seule');
+    expect(sheet.svg).toContain('Décès seul');
+    expect(sheet.svg).not.toContain('Date unique');
     expect(sheet.svg).toContain('AUJOURD’HUI');
-    expect(sheet.svg).toContain('Exporté le 1 juin 2019');
+    expect(sheet.svg).toContain('Exporté le 23 décembre 2026');
     expect(sheet.svg).toContain('>n. 1946</text>');
     expect(sheet.svg).not.toContain('TODAY');
+    // The thirty living people born-only draw French-friendly ongoing lines to today.
+    expect(sheet.svg.match(/data-timeline-kind="ongoing"/g)).toHaveLength(30);
+    // A death-only row keeps the diamond marker and the † label in French.
+    const frenchDeaths = renderTimelineSvg(
+      buildTimeline(
+        {
+          ...createEmptyProject('Vide'),
+          people: [
+            {
+              id: 'p_only_death',
+              givenName: 'Cora',
+              familyName: 'Décès',
+              gender: 'female',
+              deceased: true,
+              birthDate: '',
+              deathDate: '1951',
+              birthPlace: '',
+              deathPlace: '',
+              occupation: '',
+              notes: '',
+              photo: '',
+              createdAt: '2025-01-01T10:00:00.000Z',
+            },
+          ],
+          unions: [],
+        },
+        { today: FIXED_DATE },
+      ),
+      { exportedAt: FIXED_DATE },
+    ).svg;
+    expect(frenchDeaths).toContain('>† 1951</text>');
+    expect(frenchDeaths).toContain('data-point-kind="death"');
+    expect(frenchDeaths).toContain('1 date seule');
+    expect(frenchDeaths).not.toContain('data-timeline-kind="ongoing"');
     expect(timelineYearsLabel({ birthYear: 1900, deathYear: 1950 })).toBe('1900 – 1950');
     expect(timelineYearsLabel({ birthYear: 1902, deathYear: null })).toBe('n. 1902');
     expect(timelineYearsLabel({ birthYear: null, deathYear: 1951 })).toBe('† 1951');

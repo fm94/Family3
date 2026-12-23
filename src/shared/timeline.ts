@@ -22,6 +22,8 @@ const TIMELINE_NAME_MAX_WIDTH = 404;
 const TIMELINE_YEARS_RIGHT = TIMELINE_PLOT_LEFT - 28;
 const TIMELINE_BAR_HEIGHT = 12;
 const TIMELINE_DOT_RADIUS = 5.6;
+/** Half the side of the square rotated into the diamond that marks a death-only year. */
+const TIMELINE_DIAMOND_HALF = 5;
 /** Shortest bar drawn, so a one- or two-year life still reads as a bar. */
 const TIMELINE_MIN_BAR = 10;
 /** Most year labels shown along the axis. */
@@ -43,6 +45,8 @@ export interface TimelineEntry {
   deathYear: number | null;
   /** Birth year when known, otherwise the death year; rows are ordered by it. */
   sortYear: number;
+  /** Living person with only a birth year: the line runs from birth up to today. */
+  ongoing: boolean;
 }
 
 export interface TimelineData {
@@ -57,12 +61,21 @@ export interface TimelineData {
   endYear: number;
   tickStep: number;
   ticks: number[];
-  /** People with both years recorded (drawn as a bar). */
+  /** Current year used for the Today marker and for the open end of ongoing lines. */
+  todayYear: number;
+  /** People with both years recorded (drawn as a rose bar from birth to death). */
   lifespans: number;
-  /** People with only a birth year (drawn as a dot). */
+  /** Living people with only a birth year (drawn as a green bar from birth to today). */
+  ongoing: number;
+  /** People with only a birth year who are not ongoing — deceased or born after today (dot). */
   birthOnly: number;
-  /** People with only a death year (drawn as a dot). */
+  /** People with only a death year (drawn as a diamond). */
   deathOnly: number;
+}
+
+export interface BuildTimelineOptions {
+  /** Date used as "today" for ongoing lines and the axis range; defaults to now. */
+  today?: Date;
 }
 
 export interface RenderTimelineOptions {
@@ -103,13 +116,15 @@ function pickTickStep(span: number): number {
  * Collect everyone with at least one usable year (birth and/or death), order them by birth year
  * (death year when no birth is known, then name) and work out a tidy year axis spanning them all.
  */
-export function buildTimeline(project: FamilyProject): TimelineData {
+export function buildTimeline(project: FamilyProject, options: BuildTimelineOptions = {}): TimelineData {
+  const todayYear = (options.today ?? new Date()).getFullYear();
   const entries: TimelineEntry[] = [];
   for (const person of project.people) {
     const birthYear = yearOf(person.birthDate);
     const deathYear = yearOf(person.deathDate);
     if (birthYear === null && deathYear === null) continue;
-    entries.push({ person, birthYear, deathYear, sortYear: birthYear ?? (deathYear as number) });
+    const ongoing = birthYear !== null && deathYear === null && !person.deceased && birthYear < todayYear;
+    entries.push({ person, birthYear, deathYear, sortYear: birthYear ?? (deathYear as number), ongoing });
   }
   entries.sort(
     (a, b) =>
@@ -123,9 +138,12 @@ export function buildTimeline(project: FamilyProject): TimelineData {
   );
   const minYear = years.length > 0 ? Math.min(...years) : 0;
   const maxYear = years.length > 0 ? Math.max(...years) : 0;
-  const tickStep = years.length > 0 ? pickTickStep(maxYear - minYear) : 0;
+  // Ongoing lines run up to today, so the axis has to reach today when any of them exists.
+  const hasOngoing = entries.some((entry) => entry.ongoing);
+  const axisMaxYear = hasOngoing ? Math.max(maxYear, todayYear) : maxYear;
+  const tickStep = years.length > 0 ? pickTickStep(axisMaxYear - minYear) : 0;
   const startYear = years.length > 0 ? Math.floor(minYear / tickStep) * tickStep : 0;
-  let endYear = years.length > 0 ? Math.ceil(maxYear / tickStep) * tickStep : 0;
+  let endYear = years.length > 0 ? Math.ceil(axisMaxYear / tickStep) * tickStep : 0;
   if (years.length > 0 && endYear <= startYear) endYear = startYear + tickStep;
   const ticks: number[] = [];
   if (years.length > 0) {
@@ -133,10 +151,12 @@ export function buildTimeline(project: FamilyProject): TimelineData {
   }
 
   let lifespans = 0;
+  let ongoing = 0;
   let birthOnly = 0;
   let deathOnly = 0;
   for (const entry of entries) {
     if (entry.birthYear !== null && entry.deathYear !== null) lifespans += 1;
+    else if (entry.ongoing) ongoing += 1;
     else if (entry.birthYear !== null) birthOnly += 1;
     else deathOnly += 1;
   }
@@ -151,10 +171,27 @@ export function buildTimeline(project: FamilyProject): TimelineData {
     endYear,
     tickStep,
     ticks,
+    todayYear,
     lifespans,
+    ongoing,
     birthOnly,
     deathOnly,
   };
+}
+
+/**
+ * Summary counts for the sheet subtitle and the export dialog: the non-zero categories joined by
+ * middle dots, e.g. "5 lifespans · 30 ongoing" or "3 lifespans · 1 single date".
+ */
+export function timelineSummaryParts(
+  data: Pick<TimelineData, 'lifespans' | 'ongoing' | 'birthOnly' | 'deathOnly'>,
+): string {
+  const parts: string[] = [];
+  if (data.lifespans > 0) parts.push(tp('timeline.lifespan', data.lifespans));
+  if (data.ongoing > 0) parts.push(tp('timeline.ongoing', data.ongoing));
+  const singles = data.birthOnly + data.deathOnly;
+  if (singles > 0) parts.push(tp('timeline.singleDate', singles));
+  return parts.join(' · ');
 }
 
 /** Y of the top of row `index`; repeated axis bands sit above every 24th row. */
@@ -190,33 +227,76 @@ function fitSingleLine(text: string, initialFont: number, minFont: number, maxWi
   return { text: truncateToWidth(text, maxWidth, font, 0, 'serif'), font };
 }
 
+interface LegendItem {
+  /** Width reserved for the sample glyph. */
+  width: number;
+  draw: (x: number, centerY: number) => string;
+  label: string;
+}
+
 function renderLegend(plotRight: number): { markup: string; width: number } {
   const measure = (label: string): number => estimateTextWidth(label, 14, 0, 'sans');
   const row1Y = 86;
   const row2Y = 114;
   const gap = 26;
-  const barLabel = t('timeline.legendLifespan');
-  const dotLabel = t('timeline.legendSingleDate');
-  const livingLabel = t('timeline.legendLiving');
-  const deceasedLabel = t('timeline.legendDeceased');
-  const row1Width = 34 + 8 + measure(barLabel) + gap + 12 + 8 + measure(dotLabel);
-  const row2Width = 12 + 8 + measure(livingLabel) + gap + 12 + 8 + measure(deceasedLabel);
-  const width = Math.max(row1Width, row2Width);
+  const text = (x: number, y: number, label: string): string =>
+    `<text x="${num(x)}" y="${num(y + 4)}" font-family="${SANS}" font-size="14" font-weight="700" fill="#4C4339">${label}</text>`;
 
-  let x = plotRight - row1Width;
-  let markup = `<rect x="${num(x)}" y="${row1Y - 6.5}" width="34" height="12" rx="6" fill="${DECEASED}"/>`;
-  markup += `<text x="${num(x + 34 + 8)}" y="${row1Y + 4}" font-family="${SANS}" font-size="14" font-weight="700" fill="#4C4339">${barLabel}</text>`;
-  x += 34 + 8 + measure(barLabel) + gap;
-  markup += `<circle cx="${num(x + 6)}" cy="${row1Y - 0.5}" r="5.6" fill="#6B6257"/>`;
-  markup += `<text x="${num(x + 12 + 8)}" y="${row1Y + 4}" font-family="${SANS}" font-size="14" font-weight="700" fill="#4C4339">${dotLabel}</text>`;
+  // Row 1: what each mark means (bar = lifespan, fading green bar = ongoing, dot = birth, diamond = death).
+  const shapes: LegendItem[] = [
+    {
+      width: 34,
+      draw: (x, y) => `<rect x="${num(x)}" y="${num(y - 6.5)}" width="34" height="12" rx="6" fill="${DECEASED}"/>`,
+      label: t('timeline.legendLifespan'),
+    },
+    {
+      width: 34,
+      draw: (x, y) => `<rect x="${num(x)}" y="${num(y - 6.5)}" width="34" height="12" rx="6" fill="url(#timeline-ongoing)"/>`,
+      label: t('timeline.legendOngoing'),
+    },
+    {
+      width: 12,
+      draw: (x, y) => `<circle cx="${num(x + 6)}" cy="${num(y - 0.5)}" r="${TIMELINE_DOT_RADIUS}" fill="${DECEASED}"/>`,
+      label: t('timeline.legendBirthOnly'),
+    },
+    {
+      width: 15,
+      draw: (x, y) =>
+        `<rect x="${num(x + 7.5 - TIMELINE_DIAMOND_HALF)}" y="${num(y - 0.5 - TIMELINE_DIAMOND_HALF)}" width="${TIMELINE_DIAMOND_HALF * 2}" height="${TIMELINE_DIAMOND_HALF * 2}" rx="1.4" transform="rotate(45 ${num(x + 7.5)} ${num(y - 0.5)})" fill="${DECEASED}"/>`,
+      label: t('timeline.legendDeathOnly'),
+    },
+  ];
+  // Row 2: what each colour means (green living, rose deceased).
+  const colours: LegendItem[] = [
+    {
+      width: 12,
+      draw: (x, y) => `<circle cx="${num(x + 6)}" cy="${num(y - 0.5)}" r="${TIMELINE_DOT_RADIUS}" fill="${LIVING}"/>`,
+      label: t('timeline.legendLiving'),
+    },
+    {
+      width: 12,
+      draw: (x, y) => `<circle cx="${num(x + 6)}" cy="${num(y - 0.5)}" r="${TIMELINE_DOT_RADIUS}" fill="${DECEASED}"/>`,
+      label: t('timeline.legendDeceased'),
+    },
+  ];
 
-  x = plotRight - row2Width;
-  markup += `<circle cx="${num(x + 6)}" cy="${row2Y - 0.5}" r="5.6" fill="${LIVING}"/>`;
-  markup += `<text x="${num(x + 12 + 8)}" y="${row2Y + 4}" font-family="${SANS}" font-size="14" font-weight="700" fill="#4C4339">${livingLabel}</text>`;
-  x += 12 + 8 + measure(livingLabel) + gap;
-  markup += `<circle cx="${num(x + 6)}" cy="${row2Y - 0.5}" r="5.6" fill="${DECEASED}"/>`;
-  markup += `<text x="${num(x + 12 + 8)}" y="${row2Y + 4}" font-family="${SANS}" font-size="14" font-weight="700" fill="#4C4339">${deceasedLabel}</text>`;
-  return { markup, width };
+  const rowWidth = (items: LegendItem[]): number =>
+    items.reduce((sum, item) => sum + item.width + 8 + measure(item.label), 0) + gap * (items.length - 1);
+  const renderRow = (items: LegendItem[], y: number, width: number): string => {
+    let x = plotRight - width;
+    let markup = '';
+    for (const item of items) {
+      markup += item.draw(x, y);
+      markup += text(x + item.width + 8, y, item.label);
+      x += item.width + 8 + measure(item.label) + gap;
+    }
+    return markup;
+  };
+
+  const row1Width = rowWidth(shapes);
+  const row2Width = rowWidth(colours);
+  const markup = renderRow(shapes, row1Y, row1Width) + renderRow(colours, row2Y, row2Width);
+  return { markup, width: Math.max(row1Width, row2Width) };
 }
 
 /**
@@ -229,6 +309,7 @@ export function renderTimelineSvg(data: TimelineData, options: RenderTimelineOpt
   const H = timelineHeight(count);
   const defs: string[] = [
     '<pattern id="timeline-dots" width="32" height="32" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.05" fill="#D9CDBB"/></pattern>',
+    `<linearGradient id="timeline-ongoing" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${LIVING}"/><stop offset="0.7" stop-color="${LIVING}"/><stop offset="1" stop-color="${LIVING}" stop-opacity="0.4"/></linearGradient>`,
   ];
   const body: string[] = [];
   body.push(`<rect width="${W}" height="${H}" fill="${PAPER}"/>`);
@@ -250,8 +331,7 @@ export function renderTimelineSvg(data: TimelineData, options: RenderTimelineOpt
           total: data.totalPeople,
           min: data.minYear,
           max: data.maxYear,
-          lifespans: tp('timeline.lifespan', data.lifespans),
-          singles: tp('timeline.singleDate', data.birthOnly + data.deathOnly),
+          parts: timelineSummaryParts(data),
         });
   const subtitle = truncateToWidth(summary, titleMaxWidth, 15, 0, 'sans');
   body.push(
@@ -283,7 +363,7 @@ export function renderTimelineSvg(data: TimelineData, options: RenderTimelineOpt
   }
 
   /* ── "Today" marker ───────────────────────────────────────────────────────── */
-  const todayYear = (options.exportedAt ?? new Date()).getFullYear();
+  const todayYear = data.todayYear;
   if (todayYear >= data.startYear && todayYear <= data.endYear) {
     const x = xOf(todayYear);
     body.push(
@@ -330,30 +410,42 @@ export function renderTimelineSvg(data: TimelineData, options: RenderTimelineOpt
     );
     const color = person.deceased ? DECEASED : LIVING;
     const title = `${escapeXml(displayName(person))} · ${escapeXml(years)}`;
-    const dot = (year: number): string =>
-      `<circle cx="${num(xOf(year))}" cy="${num(mid)}" r="${TIMELINE_DOT_RADIUS}" fill="${color}" stroke="${PAPER}" stroke-width="1.5" data-timeline-kind="point" data-person-id="${escapeXml(person.id)}"><title>${title}</title></circle>`;
+    const birthDot = (year: number): string =>
+      `<circle cx="${num(xOf(year))}" cy="${num(mid)}" r="${TIMELINE_DOT_RADIUS}" fill="${color}" stroke="${PAPER}" stroke-width="1.5" data-timeline-kind="point" data-point-kind="birth" data-person-id="${escapeXml(person.id)}"><title>${title}</title></circle>`;
+    const deathDiamond = (year: number): string => {
+      const cx = xOf(year);
+      const half = TIMELINE_DIAMOND_HALF;
+      return `<rect x="${num(cx - half)}" y="${num(mid - half)}" width="${num(half * 2)}" height="${num(half * 2)}" rx="1.4" transform="rotate(45 ${num(cx)} ${num(mid)})" fill="${color}" stroke="${PAPER}" stroke-width="1.5" data-timeline-kind="point" data-point-kind="death" data-person-id="${escapeXml(person.id)}"><title>${title}</title></rect>`;
+    };
+    const bar = (fromYear: number, toYear: number, kind: 'bar' | 'ongoing'): string => {
+      let x1 = xOf(fromYear);
+      let x2 = xOf(toYear);
+      if (x2 - x1 < TIMELINE_MIN_BAR) {
+        const center = (x1 + x2) / 2;
+        x1 = center - TIMELINE_MIN_BAR / 2;
+        x2 = center + TIMELINE_MIN_BAR / 2;
+      }
+      const fill = kind === 'ongoing' ? 'url(#timeline-ongoing)' : DECEASED;
+      return `<rect x="${num(x1)}" y="${num(mid - TIMELINE_BAR_HEIGHT / 2)}" width="${num(x2 - x1)}" height="${TIMELINE_BAR_HEIGHT}" rx="${TIMELINE_BAR_HEIGHT / 2}" fill="${fill}" data-timeline-kind="${kind}" data-person-id="${escapeXml(person.id)}"><title>${title}</title></rect>`;
+    };
     if (entry.birthYear !== null && entry.deathYear !== null) {
       const from = Math.min(entry.birthYear, entry.deathYear);
       const to = Math.max(entry.birthYear, entry.deathYear);
-      if (to > from) {
-        let x1 = xOf(from);
-        let x2 = xOf(to);
-        if (x2 - x1 < TIMELINE_MIN_BAR) {
-          const center = (x1 + x2) / 2;
-          x1 = center - TIMELINE_MIN_BAR / 2;
-          x2 = center + TIMELINE_MIN_BAR / 2;
-        }
-        marks.push(
-          `<rect x="${num(x1)}" y="${num(mid - TIMELINE_BAR_HEIGHT / 2)}" width="${num(x2 - x1)}" height="${TIMELINE_BAR_HEIGHT}" rx="${TIMELINE_BAR_HEIGHT / 2}" fill="${DECEASED}" data-timeline-kind="bar" data-person-id="${escapeXml(person.id)}"><title>${title}</title></rect>`,
-        );
-        return;
-      }
-      // Same year for birth and death (or reversed data): show both years as dots.
-      marks.push(dot(entry.birthYear));
-      if (entry.deathYear !== entry.birthYear) marks.push(dot(entry.deathYear));
+      // A birth and a death year become one rose bar; a single year for both stays a birth dot.
+      marks.push(to > from ? bar(from, to, 'bar') : birthDot(entry.birthYear));
       return;
     }
-    marks.push(dot(entry.birthYear ?? (entry.deathYear as number)));
+    if (entry.ongoing) {
+      // Living with only a birth year: the green line runs from birth up to today.
+      marks.push(bar(entry.birthYear as number, data.todayYear, 'ongoing'));
+      return;
+    }
+    if (entry.birthYear !== null) {
+      marks.push(birthDot(entry.birthYear));
+      return;
+    }
+    // Only a death year is known: a diamond so it cannot be mistaken for a birth dot.
+    marks.push(deathDiamond(entry.deathYear as number));
   });
 
   /* ── Repeated axis bands so tall sheets stay readable ─────────────────────── */

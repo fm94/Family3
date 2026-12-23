@@ -19,7 +19,7 @@ import {
   buildAncestorFan,
   type FanGenerationsOption,
 } from '../shared/fanChart';
-import { TIMELINE_WIDTH, buildTimeline, timelineHeight } from '../shared/timeline';
+import { TIMELINE_WIDTH, buildTimeline, timelineHeight, timelineSummaryParts } from '../shared/timeline';
 import { displayName, initialsOf } from '../shared/model';
 import { cardLifespan } from '../shared/dates';
 import { useI18n } from '../lib/locale';
@@ -288,8 +288,7 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
                     total: timelineData.totalPeople,
                     min: timelineData.minYear,
                     max: timelineData.maxYear,
-                    lifespans: tp('timeline.lifespan', timelineData.lifespans),
-                    singles: tp('timeline.singleDate', timelineData.birthOnly + timelineData.deathOnly),
+                    parts: timelineSummaryParts(timelineData),
                   })}
             </div>
             {timelineData.entries.length === 0 && (

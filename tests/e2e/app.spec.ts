@@ -742,7 +742,7 @@ test('folds a family branch, redraws the tree, remembers it after reload and unf
   await expect.poll(async () => (await apiGetProject(request, project.id)).collapsedFamilies).toEqual([]);
 });
 
-test('exports a life timeline sheet with bars for lifespans and dots for single dates', async ({ page, request }, testInfo) => {
+test('exports a life timeline sheet with lifespan bars, ongoing lines and single-date markers', async ({ page, request }, testInfo) => {
   test.skip(testInfo.project.name === 'mobile', 'Full-size timeline downloads are exercised on desktop.');
 
   const name = uniqueName('E2E Timeline');
@@ -757,7 +757,7 @@ test('exports a life timeline sheet with bars for lifespans and dots for single 
   await expect(modal).toContainText('Export a life timeline');
   await expect(page.locator('[data-testid="export-view-timeline"]')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('[data-testid="timeline-summary"]')).toContainText('35 of 35 people have a birth or death year');
-  await expect(page.locator('[data-testid="timeline-summary"]')).toContainText('5 lifespans (bar) and 30 single dates (dot)');
+  await expect(page.locator('[data-testid="timeline-summary"]')).toContainText('5 lifespans · 30 ongoing');
   // 2400 x 1532 logical units; the default 2x PNG is 4800 x 3064 px.
   await expect(modal.locator('[data-testid="metric-png"]')).toContainText('4,800 × 3,064 px');
 
@@ -771,9 +771,14 @@ test('exports a life timeline sheet with bars for lifespans and dots for single 
   expect(svg.suggestedFilename()).toMatch(/-life-timeline\.svg$/);
   expect(svgText).toContain('LIFE TIMELINE');
   expect(svgText).toContain('Giuseppe Marchetti');
-  expect(svgText).toContain('b. 1946'); // Elena Marchetti only has a birth year: a dot on the timeline
+  expect(svgText).toContain('b. 1946'); // Elena Marchetti only has a birth year: an ongoing line to today
+  expect(svgText).toContain('Ongoing');
+  expect(svgText).toContain('Birth only');
+  expect(svgText).toContain('Death only');
+  expect(svgText).toContain('>TODAY</text>');
   expect((svgText.match(/data-timeline-kind="bar"/g) ?? []).length).toBe(5);
-  expect((svgText.match(/data-timeline-kind="point"/g) ?? []).length).toBe(30);
+  expect((svgText.match(/data-timeline-kind="ongoing"/g) ?? []).length).toBe(30);
+  expect(svgText.match(/data-timeline-kind="point"/g)).toBeNull();
   await expect(modal).toHaveCount(0, { timeout: 15_000 });
 
   // PNG export renders the same sheet at 2x resolution.
@@ -846,7 +851,7 @@ test('ships in French, switches to English from the header and exports French sh
   await expect(page.locator('[data-testid="timeline-summary"]')).toContainText(
     '35 personnes sur 35 ont une année de naissance ou de décès',
   );
-  await expect(page.locator('[data-testid="timeline-summary"]')).toContainText('5 durées de vie (barre) et 30 dates uniques (point)');
+  await expect(page.locator('[data-testid="timeline-summary"]')).toContainText('5 durées de vie · 30 en cours');
   await page.locator('.format-card[data-format="svg"]').click();
   const svgDownload = page.waitForEvent('download', { timeout: 60_000 });
   await page.locator('[data-testid="export-submit"]').click();
@@ -856,13 +861,17 @@ test('ships in French, switches to English from the header and exports French sh
   expect(svgText).toContain('FRISE CHRONOLOGIQUE');
   expect(svgText).toContain('Giuseppe Marchetti');
   expect(svgText).toContain('Durée de vie');
-  expect(svgText).toContain('Date unique');
+  expect(svgText).toContain('En cours');
+  expect(svgText).toContain('Naissance seule');
+  expect(svgText).toContain('Décès seul');
+  expect(svgText).toContain('AUJOURD’HUI');
   expect(svgText).toContain('>n. 1946</text>');
   expect(svgText).toContain('Exporté le');
   expect(svgText).not.toContain('LIFE TIMELINE');
   expect(svgText).not.toContain('Single date');
   expect((svgText.match(/data-timeline-kind="bar"/g) ?? []).length).toBe(5);
-  expect((svgText.match(/data-timeline-kind="point"/g) ?? []).length).toBe(30);
+  expect((svgText.match(/data-timeline-kind="ongoing"/g) ?? []).length).toBe(30);
+  expect(svgText.match(/data-timeline-kind="point"/g)).toBeNull();
   await expect(modal).toHaveCount(0, { timeout: 15_000 });
 
   // Switching to English updates document language, title and open UI immediately…
