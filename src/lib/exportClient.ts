@@ -12,12 +12,8 @@ import {
   type RasterLimits,
 } from '../shared/exportPlan';
 import { renderExportSvg } from '../shared/render';
-import {
-  FAN_CHART_HEIGHT,
-  FAN_CHART_WIDTH,
-  renderFanChartSvg,
-  type FanChartData,
-} from '../shared/fanChart';
+import { renderFanChartSvg, type FanChartData } from '../shared/fanChart';
+import { buildTimeline, renderTimelineSvg } from '../shared/timeline';
 import { displayName } from '../shared/model';
 import { sanitizeFilename } from '../shared/dates';
 
@@ -263,28 +259,31 @@ export async function exportFamilyTree(
   throw new Error(`The export did not finish (${detail}). Try a smaller scale or export as SVG.`);
 }
 
+interface SheetMessages {
+  raster: string;
+  poster: string;
+  failure: string;
+}
+
 /**
- * Render an ancestor fan chart as PNG, single-page PDF or SVG. The fan keeps its own header,
- * side legend and footer, so it always fills the whole logical canvas.
+ * Shared pipeline for sheets that draw their own chrome (fan chart, life timeline): SVG goes out
+ * untouched, PNG and a single PDF page are rasterised with the browser canvas, shrinking
+ * automatically when the requested resolution exceeds what the browser can encode.
  */
-export async function exportFanChart(
-  data: FanChartData,
+async function exportRenderedSheet(
+  rendered: { svg: string; width: number; height: number },
+  slug: string,
+  pdfTitle: string,
   settings: ExportSettings,
-  options: ExportTaskOptions = {},
+  options: ExportTaskOptions,
+  messages: SheetMessages,
 ): Promise<ExportResult> {
   const limits = options.limits ?? detectRasterLimits();
   let plan = computeExportPlan(
-    { width: FAN_CHART_WIDTH, height: FAN_CHART_HEIGHT },
+    { width: rendered.width, height: rendered.height },
     { format: settings.format, scale: settings.scale, includeChrome: false },
     limits,
   );
-  const slug = `${sanitizeFilename(data.projectName)}-ancestor-fan-${sanitizeFilename(displayName(data.focus))}`;
-  const exportedAt = options.exportedAt ?? new Date();
-  options.onProgress?.('Preparing fonts…');
-  const fontCss = await loadExportFontCss();
-  options.onProgress?.('Drawing the ancestor fan…');
-  const rendered = renderFanChartSvg(data, { fontCss, exportedAt });
-
   if (settings.format === 'svg') {
     return {
       blob: new Blob([rendered.svg], { type: 'image/svg+xml;charset=utf-8' }),
@@ -297,11 +296,7 @@ export async function exportFanChart(
   for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
       if (plan.format === 'png') {
-        options.onProgress?.(
-          attempt === 0
-            ? 'Rendering high-resolution fan chart…'
-            : `Rendering at a safer size (attempt ${attempt + 1})…`,
-        );
+        options.onProgress?.(attempt === 0 ? messages.raster : `Rendering at a safer size (attempt ${attempt + 1})…`);
         const canvas = await drawSvgToCanvas(rendered.svg, rendered.width, rendered.height, plan.pixelWidth, plan.pixelHeight);
         try {
           const blob = await canvasToPngBlob(canvas);
@@ -318,11 +313,7 @@ export async function exportFanChart(
         }
       }
 
-      options.onProgress?.(
-        attempt === 0
-          ? 'Rendering fan chart poster…'
-          : `Rendering at a safer size (attempt ${attempt + 1})…`,
-      );
+      options.onProgress?.(attempt === 0 ? messages.poster : `Rendering at a safer size (attempt ${attempt + 1})…`);
       const canvas = await drawSvgToCanvas(rendered.svg, rendered.width, rendered.height, plan.pixelWidth, plan.pixelHeight);
       let dataUrl: string;
       try {
@@ -331,21 +322,61 @@ export async function exportFanChart(
         canvas.width = 1;
         canvas.height = 1;
       }
-      if (!dataUrl.startsWith('data:image/jpeg')) throw new Error('The fan chart image could not be encoded.');
+      if (!dataUrl.startsWith('data:image/jpeg')) throw new Error('The sheet image could not be encoded.');
       options.onProgress?.('Building PDF…');
-      const blob = await buildPdf(dataUrl, plan, data.projectName);
-      return {
-        blob,
-        filename: `${slug}.pdf`,
-        plan,
-        widthPx: plan.pixelWidth,
-        heightPx: plan.pixelHeight,
-      };
+      const blob = await buildPdf(dataUrl, plan, pdfTitle);
+      return { blob, filename: `${slug}.pdf`, plan, widthPx: plan.pixelWidth, heightPx: plan.pixelHeight };
     } catch (error) {
       lastError = error;
       if (attempt < 3) plan = shrinkPlan(plan, 0.72);
     }
   }
   const detail = lastError instanceof Error ? lastError.message : 'Unknown rendering error';
-  throw new Error(`The fan chart export did not finish (${detail}). Try a smaller scale or export as SVG.`);
+  throw new Error(`${messages.failure} (${detail}). Try a smaller scale or export as SVG.`);
+}
+
+/**
+ * Render an ancestor fan chart as PNG, single-page PDF or SVG. The fan keeps its own header,
+ * side legend and footer, so it always fills the whole logical canvas.
+ */
+export async function exportFanChart(
+  data: FanChartData,
+  settings: ExportSettings,
+  options: ExportTaskOptions = {},
+): Promise<ExportResult> {
+  const slug = `${sanitizeFilename(data.projectName)}-ancestor-fan-${sanitizeFilename(displayName(data.focus))}`;
+  const exportedAt = options.exportedAt ?? new Date();
+  options.onProgress?.('Preparing fonts…');
+  const fontCss = await loadExportFontCss();
+  options.onProgress?.('Drawing the ancestor fan…');
+  const rendered = renderFanChartSvg(data, { fontCss, exportedAt });
+  return exportRenderedSheet(rendered, slug, data.projectName, settings, options, {
+    raster: 'Rendering high-resolution fan chart…',
+    poster: 'Rendering fan chart poster…',
+    failure: 'The fan chart export did not finish',
+  });
+}
+
+/**
+ * Render the life timeline sheet — one row per person with a recorded birth and/or death year —
+ * as PNG, single-page PDF or SVG. The sheet carries its own header, year axis, legend and footer.
+ */
+export async function exportTimeline(
+  project: FamilyProject,
+  settings: ExportSettings,
+  options: ExportTaskOptions = {},
+): Promise<ExportResult> {
+  const data = buildTimeline(project);
+  if (data.entries.length === 0) throw new Error('Add at least one birth or death year before exporting a timeline.');
+  const slug = `${sanitizeFilename(project.name)}-life-timeline`;
+  const exportedAt = options.exportedAt ?? new Date();
+  options.onProgress?.('Preparing fonts…');
+  const fontCss = await loadExportFontCss();
+  options.onProgress?.('Drawing the life timeline…');
+  const rendered = renderTimelineSvg(data, { fontCss, exportedAt });
+  return exportRenderedSheet(rendered, slug, project.name, settings, options, {
+    raster: 'Rendering high-resolution timeline…',
+    poster: 'Rendering timeline poster…',
+    failure: 'The timeline export did not finish',
+  });
 }

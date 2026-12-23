@@ -2901,6 +2901,10 @@ p {
   line-height: 1.55;
 }
 
+.export-note--tight {
+  margin-top: 2px;
+}
+
 .export-progress {
   display: flex;
   align-items: center;
@@ -5248,10 +5252,12 @@ p {
 
   .export-view-tabs {
     width: 100%;
+    flex-wrap: wrap;
+    border-radius: 22px;
   }
 
   .export-view-tab {
-    flex: 1;
+    flex: 1 1 auto;
     justify-content: center;
     gap: 6px;
     padding: 8px 10px;

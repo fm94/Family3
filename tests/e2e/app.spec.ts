@@ -730,3 +730,51 @@ test('folds a family branch, redraws the tree, remembers it after reload and unf
   await expect(page.locator('.rl-node')).toHaveCount(35);
   await expect.poll(async () => (await apiGetProject(request, project.id)).collapsedFamilies).toEqual([]);
 });
+
+test('exports a life timeline sheet with bars for lifespans and dots for single dates', async ({ page, request }, testInfo) => {
+  test.skip(testInfo.project.name === 'mobile', 'Full-size timeline downloads are exercised on desktop.');
+
+  const name = uniqueName('E2E Timeline');
+  const project = await apiCreate(request, { template: 'demo', name });
+  await page.goto(`/project/${project.id}`, { waitUntil: 'networkidle' });
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+
+  await page.locator('.topbar-export').click();
+  const modal = page.locator('.export-modal');
+  await expect(modal).toBeVisible();
+  await page.locator('[data-testid="export-view-timeline"]').click();
+  await expect(modal).toContainText('Export a life timeline');
+  await expect(page.locator('[data-testid="export-view-timeline"]')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('[data-testid="timeline-summary"]')).toContainText('35 of 35 people have a birth or death year');
+  await expect(page.locator('[data-testid="timeline-summary"]')).toContainText('5 lifespans (bar) and 30 single dates (dot)');
+  // 2400 x 1532 logical units; the default 2x PNG is 4800 x 3064 px.
+  await expect(modal.locator('[data-testid="metric-png"]')).toContainText('4,800 × 3,064 px');
+
+  // SVG export keeps bars, dots, year axis and names as vectors.
+  await page.locator('.format-card[data-format="svg"]').click();
+  await expect(modal.locator('[data-testid="metric-svg"]')).toContainText('2,400 × 1,532 units');
+  const svgDownload = page.waitForEvent('download', { timeout: 60_000 });
+  await page.locator('[data-testid="export-submit"]').click();
+  const svg = await svgDownload;
+  const svgText = fs.readFileSync((await svg.path()) as string, 'utf8');
+  expect(svg.suggestedFilename()).toMatch(/-life-timeline\.svg$/);
+  expect(svgText).toContain('LIFE TIMELINE');
+  expect(svgText).toContain('Giuseppe Marchetti');
+  expect(svgText).toContain('b. 1946'); // Elena Marchetti only has a birth year: a dot on the timeline
+  expect((svgText.match(/data-timeline-kind="bar"/g) ?? []).length).toBe(5);
+  expect((svgText.match(/data-timeline-kind="point"/g) ?? []).length).toBe(30);
+  await expect(modal).toHaveCount(0, { timeout: 15_000 });
+
+  // PNG export renders the same sheet at 2x resolution.
+  await page.locator('.topbar-export').click();
+  await expect(page.locator('.export-modal')).toBeVisible();
+  await page.locator('[data-testid="export-view-timeline"]').click();
+  const pngDownload = page.waitForEvent('download', { timeout: 60_000 });
+  await page.locator('[data-testid="export-submit"]').click();
+  const png = await pngDownload;
+  const pngBuffer = fs.readFileSync((await png.path()) as string);
+  expect(png.suggestedFilename()).toMatch(/-life-timeline\.png$/);
+  expect(pngBuffer.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  expect(pngBuffer.readUInt32BE(16)).toBe(4800);
+  expect(pngBuffer.readUInt32BE(20)).toBe(3064);
+});

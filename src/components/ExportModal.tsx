@@ -10,6 +10,7 @@ import {
   downloadBlob,
   exportFamilyTree,
   exportFanChart,
+  exportTimeline,
   type ExportResult,
 } from '../lib/exportClient';
 import {
@@ -18,6 +19,7 @@ import {
   buildAncestorFan,
   type FanGenerationsOption,
 } from '../shared/fanChart';
+import { TIMELINE_WIDTH, buildTimeline, timelineHeight } from '../shared/timeline';
 import { displayName, initialsOf } from '../shared/model';
 import { cardLifespan } from '../shared/dates';
 
@@ -50,7 +52,7 @@ const SCALES = [
 ];
 
 export function ExportModal({ project, layout, initialFanPersonId, onClose, onExported }: ExportModalProps) {
-  const [view, setView] = useState<'tree' | 'fan'>('tree');
+  const [view, setView] = useState<'tree' | 'fan' | 'timeline'>('tree');
   const [format, setFormat] = useState<ExportFormat>('png');
   const [scale, setScale] = useState(2);
   const [includeChrome, setIncludeChrome] = useState(true);
@@ -86,7 +88,16 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
       svg: computeExportPlan(fanLayout, { format: 'svg', scale: 1, includeChrome: false }, limits),
     };
   }, [scale, limits]);
-  const plans = view === 'fan' ? fanPlans : treePlans;
+  const timelineData = useMemo(() => buildTimeline(project), [project]);
+  const timelinePlans = useMemo(() => {
+    const timelineLayout = { width: TIMELINE_WIDTH, height: timelineHeight(timelineData.entries.length) };
+    return {
+      png: computeExportPlan(timelineLayout, { format: 'png', scale, includeChrome: false }, limits),
+      pdf: computeExportPlan(timelineLayout, { format: 'pdf', scale, includeChrome: false }, limits),
+      svg: computeExportPlan(timelineLayout, { format: 'svg', scale: 1, includeChrome: false }, limits),
+    };
+  }, [timelineData.entries.length, scale, limits]);
+  const plans = view === 'fan' ? fanPlans : view === 'timeline' ? timelinePlans : treePlans;
   const plan = plans[format];
 
   const focusPerson = useMemo(
@@ -114,6 +125,8 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
     });
     return [...matches].sort((a, b) => displayName(a).localeCompare(displayName(b))).slice(0, 60);
   }, [project.people, personQuery]);
+  const canExport =
+    view === 'fan' ? fanData !== null : view === 'timeline' ? timelineData.entries.length > 0 : !layout.empty;
 
   const choosePerson = (person: Person): void => {
     setFocusPersonId(person.id);
@@ -151,6 +164,16 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
         onExported(result);
         return;
       }
+      if (view === 'timeline') {
+        const result = await exportTimeline(
+          project,
+          { format, scale, includeChrome: false },
+          { onProgress: setProgress },
+        );
+        downloadBlob(result.blob, result.filename);
+        onExported(result);
+        return;
+      }
       const result = await exportFamilyTree(
         project,
         layout,
@@ -165,23 +188,30 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
     }
   };
 
+  const formatName = format === 'png' ? 'PNG' : format === 'pdf' ? 'PDF' : 'SVG';
   const exportLabel =
     view === 'fan'
-      ? `Export fan ${format === 'png' ? 'PNG' : format === 'pdf' ? 'PDF' : 'SVG'}`
-      : format === 'png'
-        ? 'Export PNG'
-        : format === 'pdf'
-          ? 'Export PDF'
-          : 'Export SVG';
+      ? `Export fan ${formatName}`
+      : view === 'timeline'
+        ? `Export timeline ${formatName}`
+        : `Export ${formatName}`;
 
   return (
     <Modal
-      title={view === 'fan' ? 'Export an ancestor fan chart' : 'Export your family tree'}
-      eyebrow={view === 'fan' ? 'ANCESTOR FAN' : 'KEEP A COPY'}
+      title={
+        view === 'fan'
+          ? 'Export an ancestor fan chart'
+          : view === 'timeline'
+            ? 'Export a life timeline'
+            : 'Export your family tree'
+      }
+      eyebrow={view === 'fan' ? 'ANCESTOR FAN' : view === 'timeline' ? 'LIFE TIMELINE' : 'KEEP A COPY'}
       subtitle={
         view === 'fan'
           ? 'Pick any person in the tree. We trace their parents, grandparents and earlier ancestors up every branch, then draw a keepsake fan with Dad’s side on the left and Mom’s side on the right.'
-          : 'Choose a format and quality. Everything is rendered right here in your browser — nothing leaves your server.'
+          : view === 'timeline'
+            ? 'Everyone with a recorded birth or death year lines up on one shared year axis: a dot when only one date is known, a bar from birth to death when both are.'
+            : 'Choose a format and quality. Everything is rendered right here in your browser — nothing leaves your server.'
       }
       onClose={onClose}
       size="lg"
@@ -220,7 +250,38 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
             <Icon name="sparkles" size={16} />
             Ancestor fan chart
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'timeline'}
+            className={`export-view-tab ${view === 'timeline' ? 'is-active' : ''}`}
+            data-testid="export-view-timeline"
+            onClick={() => {
+              setView('timeline');
+              setError(null);
+            }}
+            disabled={busy}
+          >
+            <Icon name="calendar" size={16} />
+            Life timeline
+          </button>
         </div>
+
+        {view === 'timeline' && (
+          <fieldset className="export-fieldset">
+            <legend className="field-label">What goes on the timeline</legend>
+            <div className="fan-summary" data-testid="timeline-summary">
+              {timelineData.entries.length === 0
+                ? 'No birth or death years recorded yet — add a year to someone in the tree and they will line up here.'
+                : `${timelineData.datedPeople} of ${timelineData.totalPeople} people have a birth or death year · ${timelineData.minYear}–${timelineData.maxYear} · ${timelineData.lifespans} lifespan${timelineData.lifespans === 1 ? '' : 's'} (bar) and ${timelineData.birthOnly + timelineData.deathOnly} single date${timelineData.birthOnly + timelineData.deathOnly === 1 ? '' : 's'} (dot)`}
+            </div>
+            {timelineData.entries.length === 0 && (
+              <p className="export-note export-note--tight">
+                Add birth or death years to people in the editor, then come back to export the timeline.
+              </p>
+            )}
+          </fieldset>
+        )}
 
         {view === 'fan' && (
           <fieldset className="export-fieldset fan-export-fieldset">
@@ -379,7 +440,7 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
         {format !== 'svg' && (
           <fieldset className="export-fieldset">
             <legend className="field-label">
-              {view === 'fan' ? 'Image quality' : format === 'pdf' ? 'Poster image quality' : 'Resolution'}
+              {view === 'tree' ? (format === 'pdf' ? 'Poster image quality' : 'Resolution') : 'Image quality'}
             </legend>
             <div className="scale-row">
               <div className="segmented segmented--scale" role="radiogroup" aria-label="Export resolution">
@@ -450,11 +511,17 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
               : format === 'svg'
                 ? 'SVG keeps every arc, label, photo and dashed placeholder as vectors. Fonts and photos are embedded.'
                 : 'PNG files include the warm paper background, dotted texture, side legend and footer. Choose 2× or 3× for a crisp keepsake print.'
-            : format === 'pdf'
-              ? 'PDF exports as one large poster page (up to 200 inches) at print quality. Print with “fit to page” for A4 or Letter.'
-              : format === 'svg'
-                ? 'SVG keeps every line, colour and letter as vectors. Fonts and photos are embedded, and some design tools may edit the text.'
-                : 'PNG files have a warm paper background and work anywhere. For very large trees, export at 2× or 3× for sharper zooming.'}
+            : view === 'timeline'
+              ? format === 'pdf'
+                ? 'PDF exports as one tall timeline page at print quality. Print with “fit to page” for A4 or Letter.'
+                : format === 'svg'
+                  ? 'SVG keeps every bar, dot, year label and grid line as vectors. Fonts are embedded.'
+                  : 'PNG files include the warm paper background, year grid, legend and footer. Tall timelines are capped to what the browser can encode — SVG has no limit.'
+              : format === 'pdf'
+                ? 'PDF exports as one large poster page (up to 200 inches) at print quality. Print with “fit to page” for A4 or Letter.'
+                : format === 'svg'
+                  ? 'SVG keeps every line, colour and letter as vectors. Fonts and photos are embedded, and some design tools may edit the text.'
+                  : 'PNG files have a warm paper background and work anywhere. For very large trees, export at 2× or 3× for sharper zooming.'}
         </p>
 
         {busy && (
@@ -483,7 +550,7 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
           type="button"
           className="btn btn-primary btn-export"
           onClick={() => void handleExport()}
-          disabled={busy || (view === 'fan' ? !fanData : layout.empty)}
+          disabled={busy || !canExport}
           data-testid="export-submit"
         >
           {busy ? <span className="spinner spinner--sm" aria-hidden="true" /> : <Icon name="download" size={18} />}

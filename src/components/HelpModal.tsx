@@ -29,7 +29,12 @@ const TIPS: Array<{ icon: IconName; title: string; body: string }> = [
   {
     icon: 'image',
     title: 'Export an ancestor fan chart',
-    body: 'Open Export and switch to Ancestor fan chart. Search for any person in the tree and Rootline traces their parents, grandparents and earlier ancestors up every branch. Dad’s side sits in blue on the left of the semicircular fan, Mom’s side in terracotta on the right, one ring per generation, with names and years, photos where available and dashed placeholders for missing parents. Choose All ancestors (the default, up to nine rings) or limit the Generations menu, then export PNG, PDF or SVG.',
+    body: 'Open Export and switch to Ancestor fan chart. Search for any person in the tree and Rootline traces their parents, grandparents and earlier ancestors up every branch. Dad’s side sits in blue on the left of the semicircular fan, Mom’s side in terracotta on the right, one ring per generation, with names and years, photos where available and dashed placeholders for missing parents. On thin outer rings the names are rotated to run along the wedge — and shorten to the first name when a wedge is too narrow — so old ancestors stay named. Choose All ancestors (the default, up to nine rings) or limit the Generations menu, then export PNG, PDF or SVG.',
+  },
+  {
+    icon: 'calendar',
+    title: 'Export a life timeline',
+    body: 'Open Export and switch to Life timeline. Everyone with a recorded birth or death year gets a row on one shared year axis, ordered by birth year: a dot for a single known date (green living, rose deceased) and a horizontal bar from birth to death when both years are known. Years sit in their own column beside each name, the axis picks a tidy tick step (repeated every 24 rows on long sheets) and a dashed Today line shows where the present falls. Export it as PNG, PDF or SVG just like the tree.',
   },
   {
     icon: 'save',
@@ -39,7 +44,7 @@ const TIPS: Array<{ icon: IconName; title: string; body: string }> = [
   {
     icon: 'download',
     title: 'Export something beautiful',
-    body: 'Export a high-resolution PNG, a single-page PDF poster, or an SVG vector. The title, legend and living/deceased colours are included, and the same layout you see in the editor is what gets exported.',
+    body: 'Export the whole tree, an ancestor fan chart or a life timeline as a high-resolution PNG, a single-page PDF or an SVG vector. The title, legend and living/deceased colours are included, and the tree export always matches the layout and folded branches you see in the editor.',
   },
 ];
 

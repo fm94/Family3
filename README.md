@@ -15,6 +15,8 @@ Rootline turns names, dates and fragments of family memory into a beautifully dr
 - **Your work is saved — visibly and safely.** Auto-save runs under a second after each change, the status chip shows *Saved* or *Unsaved changes*, and every saved tree has a revision number. Editing the same tree in two tabs shows an explicit conflict dialog instead of silently overwriting one version. Before any overwrite or delete the server keeps a rolling copy of the previous revision under `DATA_DIR/.backups/`, so even a mistaken save can be recovered. Undo/redo covers 80 steps. An unsaved edit is flushed even if you press browser Back.
 - **A real project library.** Create, rename, duplicate, delete, save a `.json` backup and import it again later. Projects are stored on your own server, so you can close the browser and continue weeks later from any device.
 - **Ancestor fan chart for any person.** Open **Export → Ancestor fan chart**, search for any person in the tree, and Rootline traces their parents, grandparents and earlier ancestors up every branch until no more recorded parents remain. The keepsake fan puts Dad’s side in cool blues on the left and Mom’s side in warm terracotta on the right, with concentric generation rings, names and lifespan years, circular photos where a person has one, and dashed placeholders for missing parents. It exports as high-resolution **PNG**, one-page **PDF** or **SVG**; the generation limit defaults to every available ancestor, with an optional 1–8 generation cap.
+- **Life timeline export.** Open **Export → Life timeline** and every person with a recorded birth and/or death year lines up on one shared year axis, ordered by birth year. A single known date is drawn as a dot (green for living, rose for deceased); a birth year and a death year become a horizontal bar. Names and years sit in two tidy columns, the axis picks its own tick step (with a repeated axis band every 24 rows so tall sheets stay readable), a dashed **Today** marker shows where the present falls, and the usual PNG / single-page PDF / SVG formats, resolution choices and poster typography apply.
+- **Readable ancestor fans, even for old ancestors.** The ancestor fan chart rotates labels on thin outer wedges so they run along the radius (Dad’s side reads from the rim inwards, Mom’s side outwards — never upside down). When the full name would shrink too far in a narrow wedge it falls back to the given name alone, and the lifespan years join as a second radial line whenever they still fit, so eighth-generation ancestors keep their names instead of falling silent.
 - **Print-quality exports.**
   - **PNG** at 1×, 2× or 3× resolution with a warm paper background.
   - **PDF poster** as a single large page at ~150 DPI, up to 200 inches.
@@ -144,8 +146,20 @@ The **Ancestor fan chart** tab in the Export dialog draws a completely different
 - Tracing stops automatically at the deepest recorded branch, respecting cycles and duplicate ancestors. **Generations** defaults to **All ancestors** (up to 9 rings) and can be limited to 1–8 rings.
 - The fan has its own paper/dotted poster design with title, side legend and footer. At 1× it is **2,400 × 1,720 units**; a 2× PNG is **4,800 × 3,440 px**; PDF is one landscape page at print quality; SVG keeps every arc and label as vectors.
 - People without recorded parents still export a centred medallion with a hint to add parents; the chart grows automatically as more ancestors are added.
+- Labels on thin outer rings are **rotated to run along the radius** — the left (paternal) half reads from the rim inwards, the right (maternal) half outwards, so nothing is ever upside down. When the full name would have to shrink too far in a narrow wedge, Rootline falls back to the **given name alone**; the lifespan years join as a second radial line whenever they still fit. Eighth- and ninth-generation ancestors therefore keep their names instead of falling silent.
 
-The whole-tree export and the ancestor fan both render locally in your browser; nothing leaves your server. The export dialog shows the actual pixel or page size before you start. If a very large tree would exceed the browser’s safe raster size, Rootline automatically reduces the effective scale (shown in the dialog) rather than failing; SVG is unlimited. iPhone/iPad have a smaller canvas limit and the dialog tells you when that applies.
+### Life timelines
+
+The **Life timeline** tab turns every dated person into one row on a shared year axis:
+
+- Only people with a usable birth and/or death year appear (years are read from full dates and loose text such as `abt. 1890`); undated people are skipped and the dialog says how many of the tree's people are shown.
+- Rows are ordered by birth year (death year when no birth is known, then by name, then id), so the sheet reads as a life-cohort cascade from the oldest ancestor down to the newest child.
+- A single known year is drawn as a **dot** — green for living people, rose for deceased people. A birth year and a death year become a rounded **bar** from birth to death; a birth and death in the same year (or a reversed range) falls back to dots, and a very short life still gets a bar at least 10 units wide.
+- Each row shows the name, the years (`1887 – 1942`, `b. 1902`, `† 1951`) right-aligned in their own column, and the mark on the axis; alternating zebra bands keep long rows easy to track.
+- The axis picks a tidy step (1, 2, 5, 10, 25, 50, 100, … years) so at most twelve labels appear, rounds out to whole steps, draws century lines slightly stronger, and repeats the axis band every 24 rows so tall sheets stay readable. A dashed **Today** line marks the present when it falls inside the range.
+- The sheet is **2,400 units wide** and grows with the number of dated people (34 units per row, 28 per repeated axis band); PNG, one-page PDF and SVG work exactly as for the fan chart, with the same header, legend, paper texture, footer, raster-limit retry and resolution choices. With no dated people the dialog disables the export and says what to add, and the sheet itself renders a friendly empty state.
+
+The whole-tree export, the ancestor fan and the life timeline all render locally in your browser; nothing leaves your server. The export dialog shows the actual pixel or page size before you start. If a very large tree would exceed the browser’s safe raster size, Rootline automatically reduces the effective scale (shown in the dialog) rather than failing; SVG is unlimited. iPhone/iPad have a smaller canvas limit and the dialog tells you when that applies.
 
 ### Keyboard shortcuts (desktop)
 
@@ -189,7 +203,7 @@ npm run dev
 | `npm run dev` | API + Vite dev server with HMR. |
 | `npm run build` | Type-check (`tsc --noEmit`), build the client (`dist/`) and bundle the server (`dist-server/`). |
 | `npm start` | Run the production server from `dist-server/index.js`, serving `dist/`. |
-| `npm test` | Vitest unit + API integration tests (model, dates, validation, layout, renderer, export planner, HTTP API). |
+| `npm test` | Vitest unit + API integration tests (model, dates, validation, layout, renderer, fan chart, timeline, export planner, HTTP API). |
 | `npm run test:e2e` | Build, then run Playwright on desktop (1440×900) and an iPhone 13 viewport. Starts its own server on port 8790 with a temporary data directory. |
 | `npm run test:all` | `npm test` followed by `npm run test:e2e`. |
 
@@ -206,7 +220,8 @@ src/
     generations.ts union-find partner groups + longest-path generation levels
     layout.ts      three layout modes (generation rows, compact family tiles, centered force layout), connectors and crossing bridges
     render.ts      single SVG renderer: editor cards, connectors, poster chrome
-    fanChart.ts    ancestor fan data builder + 180° fan SVG renderer (sides, portraits, dashed slots)
+    fanChart.ts    ancestor fan data builder + 180° fan SVG renderer (sides, portraits, rotated labels, dashed slots)
+    timeline.ts    life-timeline data builder + year-axis SVG sheet renderer (bars, dots, repeated axis)
     exportPlan.ts  pixel/page dimensions, DPI, raster limits and adjustment
     demo.ts        the 35-person Marchetti–Novák demo family
   components/      TreeCanvas, Inspector, AddRelationModal, ExportModal, SearchBox, MiniPreview, dialogs…
@@ -216,9 +231,9 @@ server/
   app.ts           Express API: list/create/get/update/rename/duplicate/delete/import, static SPA fallback
   store.ts         atomic JSON files in DATA_DIR, optimistic concurrency via revision
 tests/
-  unit/            ops, generations, layout invariants, renderer, fan chart, validation, dates, export plans
+  unit/            ops, generations, layout invariants, renderer, fan chart, timeline, validation, dates, export plans
   server/          API contract, conflicts, rolling backups, import, path-safety, damaged-file handling
-  e2e/             Playwright flows: build/edit/save/reload, library lifecycle, link highlighting, layout modes, folding families, tree & fan exports, conflicts
+  e2e/             Playwright flows: build/edit/save/reload, library lifecycle, link highlighting, layout modes, folding families, tree, fan & timeline exports, conflicts
 ```
 
 A few design decisions that matter:
@@ -227,7 +242,8 @@ A few design decisions that matter:
 - **Compact and centered modes reuse the same renderer.** Non-generation modes build the same rigid partner blocks, then either group each parent with its childless child blocks into wrapped family tiles (`buildCompactTile` / `placeCompactBlocks`) packed by a graph-nearest packing, or run a deterministic force simulation with rectangle collision and subtle axis balancing (`placeCenteredBlocks`). Their connectors use orthogonal candidate lanes with A* fallback and the same crossing bridges, and every mode feeds the identical card renderer, selection/highlight logic and export pipeline.
 - **Marriage lines, child buses and crossing bridges.** Partners who sit side by side are joined by a horizontal line between the facing card edges at mid-height. Below a parent block, each union gets a free horizontal bus lane in the gap above the next generation: one stem drops from the marriage centre, the bus spans the children, and a short drop enters the top-centre of each child's card. Bus lanes are ordered to avoid crossings, while descendants more than one generation down use an orthogonal A* route with 12 px clearance and line-overlap penalties. Couples without children show just the marriage line. Whenever a horizontal run still has to cross another connector, it jumps over the crossing line with a small semicircular bridge, so it is always clear which line continues where.
 - **Everything is deterministic**, so refreshes and exports never reshuffle the tree or its connectors.
-- **Ancestor fan charts are a separate, deterministic renderer.** `buildAncestorFan` builds a binary slot map from parent unions: slot `k*2` is a father and `k*2+1` a mother, so the left half naturally holds paternal ancestors and the right half maternal ones; single parents land on their matching side, and a per-branch ancestor set stops malformed cycles. Missing parents of known people stay `null` and render as dashed wedges while deeper empty branches stay blank. `renderFanChartSvg` draws the 180° wedges, fit-to-wedge labels, portrait circles (clipped with `<clipPath>`), medallion and poster chrome as self-contained SVG, which `exportFanChart` rasterises through the same font-embedding, canvas-limit retry and PDF pipeline as the tree.
+- **Life timelines share the fan chart's export pipeline.** `buildTimeline` filters people with a parsed year, sorts by birth (then death, then name) and picks the axis step; `renderTimelineSvg` draws the rows, the bars and dots on the year grid, the repeated axis bands and the "Today" marker as self-contained SVG. `exportTimeline` and `exportFanChart` both go through `exportRenderedSheet` (font embedding, SVG passthrough, canvas raster with automatic shrink on failure, single-page PDF), so a new sheet type only has to produce SVG and its logical size.
+- **Ancestor fan charts are a separate, deterministic renderer.** `buildAncestorFan` builds a binary slot map from parent unions: slot `k*2` is a father and `k*2+1` a mother, so the left half naturally holds paternal ancestors and the right half maternal ones; single parents land on their matching side, and a per-branch ancestor set stops malformed cycles. Missing parents of known people stay `null` and render as dashed wedges while deeper empty branches stay blank. `renderFanChartSvg` draws the 180° wedges, fit-to-wedge labels — horizontal on wide rings, rotated along the radius (with a given-name fallback) on slivers narrower than 9° or 85 % of the ring — portrait circles (clipped with `<clipPath>`), medallion and poster chrome as self-contained SVG, which `exportFanChart` rasterises through the same font-embedding, canvas-limit retry and PDF pipeline as the tree.
 - **One renderer for editor and export.** `renderTreeSvg` and `renderExportSvg` build the same cards from the layout. The editor adds invisible connector hit areas, the link highlight and endpoint rings, the person selection ring and the ••• menu; export leaves those out, adds poster framing and embeds the same web fonts.
 - **Optimistic concurrency on the server.** Every project has a `revision`; `PUT /api/projects/:id` requires `baseRevision` and returns `409` with the current server copy when stale. The UI turns that into the three-way conflict dialog. Writes use a temporary file + rename so a crash cannot leave a half-written tree.
 - **No framework on the server, no database.** Express 5 plus JSON files. The entire app is a single Node process, which makes it easy to run on a laptop, a Raspberry Pi or a small VPS.

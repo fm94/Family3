@@ -7,7 +7,7 @@ import {
   buildAncestorFan,
   renderFanChartSvg,
 } from '../../src/shared/fanChart';
-import { addChild, addStandalonePerson, createEmptyProject, linkChild } from '../../src/shared/ops';
+import { addChild, addStandalonePerson, createEmptyProject, linkChild, linkPartner } from '../../src/shared/ops';
 import type { FamilyProject } from '../../src/shared/types';
 
 const FIXED_DATE = new Date('2026-12-23T12:00:00Z');
@@ -178,5 +178,145 @@ describe('ancestor fan chart', () => {
     expect(fan.generations).toBeLessThanOrEqual(FAN_MAX_GENERATIONS);
     expect(fan.totalAncestors).toBeGreaterThan(0);
     expect(() => renderFanChartSvg(fan, { exportedAt: FIXED_DATE })).not.toThrow();
+  });
+});
+
+/** A single-parent chain of `depth` ancestors above a focus child (one known ancestor per ring). */
+function deepChain(
+  depth: number,
+  overrides: Record<number, { given: string; family: string }> = {},
+): { project: FamilyProject; rootId: string } {
+  let project = createEmptyProject('Deep fan');
+  const root = addStandalonePerson(project, { givenName: 'Child', familyName: 'Focus', gender: 'female' });
+  project = root.project;
+  let currentId = root.personId;
+  for (let generation = 1; generation <= depth; generation += 1) {
+    const custom = overrides[generation];
+    const parent = addStandalonePerson(project, {
+      givenName: custom?.given ?? `Gen${generation}Given`,
+      familyName: custom?.family ?? `Chain${generation}`,
+      gender: generation % 2 === 0 ? 'female' : 'male',
+    });
+    project = parent.project;
+    project = linkChild(project, parent.personId, null, currentId).project;
+    currentId = parent.personId;
+  }
+  return { project, rootId: root.personId };
+}
+
+/** A complete binary ancestor tree: every slot of every generation in `depth` is filled. */
+function fullAncestorTree(depth: number): { project: FamilyProject; rootId: string } {
+  let project = createEmptyProject('Binary fan');
+  const root = addStandalonePerson(project, { givenName: 'Root', familyName: 'Fan', gender: 'female' });
+  project = root.project;
+  let frontier = [root.personId];
+  for (let generation = 1; generation <= depth; generation += 1) {
+    const next: string[] = [];
+    for (const childId of frontier) {
+      const father = addStandalonePerson(project, {
+        givenName: `Fa${generation}`,
+        familyName: `Fam${generation}`,
+        gender: 'male',
+      });
+      project = father.project;
+      const mother = addStandalonePerson(project, {
+        givenName: `Ma${generation}`,
+        familyName: `Fam${generation}`,
+        gender: 'female',
+      });
+      project = mother.project;
+      project = linkPartner(project, father.personId, mother.personId).project;
+      project = linkChild(project, father.personId, mother.personId, childId).project;
+      next.push(father.personId, mother.personId);
+    }
+    frontier = next;
+  }
+  return { project, rootId: root.personId };
+}
+
+describe('ancestor fan chart labels on thin outer wedges', () => {
+  it('rotates labels along narrow outer wedges instead of dropping old ancestors', () => {
+    const { project, rootId } = deepChain(8);
+    const fan = buildAncestorFan(project, rootId);
+    expect(fan.generations).toBe(8);
+    const svg = renderFanChartSvg(fan, { exportedAt: FIXED_DATE }).svg;
+    expect(svg).not.toMatch(/NaN|undefined|Infinity/);
+
+    for (let generation = 1; generation <= 8; generation += 1) {
+      // Exactly one label in every ring, including the two outermost rings that used to vanish.
+      const groups = svg.match(new RegExp(`data-fan-label="${generation}-\\d+"`, 'g')) ?? [];
+      expect(groups, `generation ${generation} has a label`).toHaveLength(1);
+    }
+    // The eight-generation chain's oldest ancestors are now named on the sheet (a thin wedge
+    // shows the full name on one radial line or split over two).
+    for (let generation = 5; generation <= 8; generation += 1) {
+      const start = svg.indexOf(`data-fan-label="${generation}-`);
+      const label = svg.slice(start, start + 900);
+      expect(label, `generation ${generation} shows the given name`).toContain(`Gen${generation}Given`);
+      expect(label, `generation ${generation} shows the family name`).toContain(`Chain${generation}`);
+    }
+
+    // Wide inner wedges keep horizontal labels; thin outer wedges carry a rotation.
+    const firstTag = svg.match(/<g [^>]*data-fan-label="1-\d+"[^>]*>/)?.[0] ?? '';
+    expect(firstTag).toContain('data-fan-label="1-0"');
+    expect(firstTag).not.toContain('data-fan-rotate');
+    for (let generation = 5; generation <= 8; generation += 1) {
+      const start = svg.indexOf(`data-fan-label="${generation}-`);
+      const block = svg.slice(start, start + 900);
+      expect(block, `generation ${generation} label is rotated`).toContain('data-fan-rotate="');
+      expect(block).toContain('<g transform="translate(');
+      expect(block).toContain(' rotate(');
+    }
+  });
+
+  it('uses the given name alone when the full name would be too thin to read', () => {
+    const longFamily = 'Vandenberghe-Montgomery-Worthington-Ashcombe-Blackwood-Carrington';
+    const { project, rootId } = deepChain(8, { 7: { given: 'Wilhelmina', family: longFamily } });
+    const svg = renderFanChartSvg(buildAncestorFan(project, rootId), { exportedAt: FIXED_DATE }).svg;
+    expect(svg).toContain('>Wilhelmina</text>');
+    expect(svg).not.toContain('Vandenberghe');
+    expect(svg).not.toContain('>Chain7</text>');
+    // The short-first-name label still runs along its wedge.
+    const tag = svg.match(/<g [^>]*data-fan-label="7-\d+"[^>]*>/)?.[0] ?? '';
+    expect(tag).toContain('data-fan-rotate="');
+  });
+
+  it('keeps every rotated label upright on both halves of a full binary fan', () => {
+    const { project, rootId } = fullAncestorTree(7);
+    const fan = buildAncestorFan(project, rootId);
+    expect(fan.generations).toBe(7);
+    const svg = renderFanChartSvg(fan, { exportedAt: FIXED_DATE }).svg;
+    expect(svg).not.toMatch(/NaN|undefined|Infinity/);
+
+    const rotated = [...svg.matchAll(/data-fan-label="(\d+)-(\d+)" data-fan-rotate="(-?[\d.]+)"/g)];
+    // Generations 1–4 (span 11.25°+) stay horizontal; 5–7 (2+4+… ) are radial: 32 + 64 + 128 labels.
+    expect(rotated).toHaveLength(32 + 64 + 128);
+
+    for (const [, genText, slotText, rotText] of rotated) {
+      const generation = Number(genText);
+      const slot = Number(slotText);
+      const rotation = Number(rotText);
+      const count = 2 ** generation;
+      const spanDeg = 180 / count;
+      const midDeg = 180 + (slot + 0.5) * spanDeg;
+      const expected = midDeg < 270 ? midDeg - 180 : midDeg - 360;
+      // Expected rotation: 0..90° on Dad's (left) half reading rim-inwards, -90..0° on Mom's half
+      // reading outwards — never upside down.
+      expect(rotation).toBeCloseTo(expected, 1);
+      expect(Math.abs(rotation)).toBeLessThanOrEqual(90);
+      expect(midDeg < 270 ? rotation >= 0 : rotation <= 0).toBe(true);
+      // Each ancestor is named inside its own label group.
+      const start = svg.indexOf(`data-fan-label="${generation}-${slot}"`);
+      expect(svg.slice(start, start + 900)).toContain(`Fam${generation}`);
+    }
+  });
+
+  it('leaves wide fan labels horizontal (the two-generation demo has no rotated labels)', () => {
+    const demo = createDemoProject();
+    const svg = renderFanChartSvg(buildAncestorFan(demo, 'demo_luca'), { exportedAt: FIXED_DATE }).svg;
+    expect(svg).not.toContain('data-fan-rotate');
+    expect(svg).toContain('Petr Novák');
+    expect(svg).toContain('Elena Marchetti');
+    expect(svg).toContain('Giuseppe Marchetti');
   });
 });

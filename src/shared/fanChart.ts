@@ -215,6 +215,12 @@ const MATERNAL = [
   '#F1D7CF',
 ];
 const NAME_FONTS = [30, 23, 18, 14.5, 12, 10.5, 9, 8, 7];
+/** Below this wedge angle (degrees), or when the chord is narrower than this fraction of the ring,
+ *  a wedge is a radial sliver: its label is rotated to run along the radius instead of horizontally. */
+const RADIAL_LABEL_MAX_SPAN = 9;
+const RADIAL_LABEL_MAX_CHORD_RATIO = 0.85;
+/** Breathing room kept between rotated text and the wedge edges. */
+const RADIAL_LABEL_PAD = 1.2;
 
 function escapeXml(value: string): string {
   return value
@@ -354,6 +360,93 @@ function fitSingleLine(text: string, initialFont: number, minFont: number, maxWi
   return { text: truncateToWidth(text, maxWidth, font), font };
 }
 
+interface RadialGeometry {
+  /** Radius of the text block centre (middle of the ring band). */
+  textRadius: number;
+  /** Longest text run that fits along the radius. */
+  radialBudget: number;
+  /** Tangential width (chord) of the wedge at a given radius. */
+  chordAt: (radius: number) => number;
+}
+
+interface RadialCandidate {
+  lines: string[];
+  font: number;
+  /** Width of the longest line at `font` — the text's extent along the radius. */
+  length: number;
+}
+
+/**
+ * Largest font size at which `text` fits inside a thin wedge when rotated along the radius: one
+ * radial line, or (for multi-word names) two stacked radial lines split at a word boundary.
+ * Text always runs along the radius; the stack of lines grows tangentially, the narrow direction,
+ * so a second line is only used when it does not cost a smaller font.
+ */
+function bestRadialLayout(
+  text: string,
+  geometry: RadialGeometry,
+  initialFont: number,
+  minFont: number,
+  maxLines: number,
+): RadialCandidate | null {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return null;
+  const options: string[][] = [[text]];
+  if (maxLines >= 2) {
+    for (let split = 1; split < words.length; split += 1) {
+      options.push([words.slice(0, split).join(' '), words.slice(split).join(' ')]);
+    }
+  }
+  let best: RadialCandidate | null = null;
+  for (const lines of options) {
+    for (let font = initialFont; font >= minFont - 0.001; font -= 0.5) {
+      const length = Math.max(...lines.map((line) => estimateWidth(line, font)));
+      if (length > geometry.radialBudget) continue;
+      const innerRadius = geometry.textRadius - length / 2;
+      if (innerRadius <= 1) continue;
+      const height = lines.length * font * 1.08;
+      if (height > geometry.chordAt(innerRadius) - RADIAL_LABEL_PAD * 2) continue;
+      if (!best || font > best.font + 0.01) best = { lines: [...lines], font, length };
+      break;
+    }
+  }
+  return best;
+}
+
+/**
+ * Fit a label for a narrow wedge: the whole name while it stays readable, otherwise the given
+ * name alone (a long surname in a sliver would shrink to an unreadable size), plus the lifespan
+ * years when a second radial line still fits.
+ */
+function fitRadialLabel(
+  name: string,
+  givenName: string,
+  dates: string,
+  geometry: RadialGeometry,
+  initialFont: number,
+  minFont: number,
+): FittedLabel | null {
+  const full = bestRadialLayout(name, geometry, initialFont, minFont, 2);
+  const given = givenName && givenName !== name ? bestRadialLayout(givenName, geometry, initialFont, minFont, 1) : null;
+  let chosen = full;
+  if (!chosen) chosen = given;
+  else if (given && chosen.font < given.font * 0.78) chosen = given;
+  if (!chosen) return null;
+
+  const dateFont = Math.max(6.5, Math.min(chosen.font * 0.64, 8.5));
+  let showDate = false;
+  if (dates) {
+    const length = Math.max(chosen.length, estimateWidth(dates, dateFont));
+    const height = chosen.lines.length * chosen.font * 1.08 + dateFont * 1.38;
+    const innerRadius = geometry.textRadius - length / 2;
+    showDate =
+      length <= geometry.radialBudget &&
+      innerRadius > 1 &&
+      height <= geometry.chordAt(innerRadius) - RADIAL_LABEL_PAD * 2;
+  }
+  return { lines: chosen.lines, font: chosen.font, dateFont, showDate };
+}
+
 function fanYears(person: Person): string {
   const birth = yearOf(person.birthDate);
   const death = yearOf(person.deathDate);
@@ -479,43 +572,95 @@ export function renderFanChartSvg(
         );
       }
 
-      const maxLines =
-        generation <= 4 ? 2 : generation <= 6 && chordMid >= 92 ? 2 : 1;
-      const label = fitLabel(
-        displayName(person),
-        fanYears(person),
-        maxTextWidth,
-        maxTextHeight,
-        baseFont,
-        Math.max(6.5, baseFont * 0.56),
-        maxLines,
-      );
-      if (label) {
-        const textPoint = {
-          x: cx + Math.cos(midRad) * textRadius,
-          y: cy + Math.sin(midRad) * textRadius,
+      const years = fanYears(person);
+      const radialMode = !photo && spanDeg < RADIAL_LABEL_MAX_SPAN && chordMid < thickness * RADIAL_LABEL_MAX_CHORD_RATIO;
+      if (radialMode) {
+        // Thin outer wedges are radial slivers: a horizontal name cannot fit and used to be dropped.
+        // Rotate the label along the radius instead — left-half wedges read from the rim inwards,
+        // right-half wedges outwards, so no name is ever upside down — and fall back to the given
+        // name when the full name would have to shrink too much to stay legible.
+        const geometry: RadialGeometry = {
+          textRadius: midRadius,
+          radialBudget: thickness * 0.86,
+          chordAt: (radius) => 2 * radius * spanSin,
         };
-        const nameHeight = label.lines.length * label.font * 1.08;
-        const dateHeight = label.showDate ? label.dateFont * 1.38 : 0;
-        const totalHeight = nameHeight + dateHeight;
-        const topY = textPoint.y - totalHeight / 2;
-        const clipId = `fan-text-${generation}-${slot}`;
-        defs.push(`<clipPath id="${clipId}"><path d="${path}"/></clipPath>`);
-        const parts: string[] = [`<g clip-path="url(#${clipId})">`];
-        label.lines.forEach((line, index) => {
-          const baseline = topY + label.font * 0.84 + index * label.font * 1.08;
-          parts.push(
-            `<text x="${num(textPoint.x)}" y="${num(baseline)}" text-anchor="middle" font-family="${SERIF}" font-size="${num(label.font)}" font-weight="${generation <= 2 ? 600 : 700}" fill="${ink}">${escapeXml(line)}</text>`,
-          );
-        });
-        if (label.showDate) {
-          const dateBaseline = topY + nameHeight + label.dateFont * 0.97;
-          parts.push(
-            `<text x="${num(textPoint.x)}" y="${num(dateBaseline)}" text-anchor="middle" font-family="${SANS}" font-size="${num(label.dateFont)}" font-weight="700" fill="${subInk}">${escapeXml(fanYears(person))}</text>`,
-          );
+        const label = fitRadialLabel(
+          displayName(person),
+          person.givenName.trim(),
+          years,
+          geometry,
+          baseFont,
+          Math.max(6.5, baseFont * 0.56),
+        );
+        if (label) {
+          const textPoint = {
+            x: cx + Math.cos(midRad) * midRadius,
+            y: cy + Math.sin(midRad) * midRadius,
+          };
+          const rotation = midDeg < 270 ? midDeg - 180 : midDeg - 360;
+          const nameHeight = label.lines.length * label.font * 1.08;
+          const dateHeight = label.showDate ? label.dateFont * 1.38 : 0;
+          const totalHeight = nameHeight + dateHeight;
+          const topY = -totalHeight / 2;
+          const clipId = `fan-text-${generation}-${slot}`;
+          defs.push(`<clipPath id="${clipId}"><path d="${path}"/></clipPath>`);
+          const parts: string[] = [
+            `<g clip-path="url(#${clipId})" data-fan-label="${generation}-${slot}" data-fan-rotate="${num(rotation)}"><g transform="translate(${num(textPoint.x)} ${num(textPoint.y)}) rotate(${num(rotation)})">`,
+          ];
+          label.lines.forEach((line, index) => {
+            const baseline = topY + label.font * 0.84 + index * label.font * 1.08;
+            parts.push(
+              `<text x="0" y="${num(baseline)}" text-anchor="middle" font-family="${SERIF}" font-size="${num(label.font)}" font-weight="${generation <= 2 ? 600 : 700}" fill="${ink}">${escapeXml(line)}</text>`,
+            );
+          });
+          if (label.showDate) {
+            const dateBaseline = topY + nameHeight + label.dateFont * 0.97;
+            parts.push(
+              `<text x="0" y="${num(dateBaseline)}" text-anchor="middle" font-family="${SANS}" font-size="${num(label.dateFont)}" font-weight="700" fill="${subInk}">${escapeXml(years)}</text>`,
+            );
+          }
+          parts.push('</g></g>');
+          body.push(parts.join(''));
         }
-        parts.push('</g>');
-        body.push(parts.join(''));
+      } else {
+        const maxLines =
+          generation <= 4 ? 2 : generation <= 6 && chordMid >= 92 ? 2 : 1;
+        const label = fitLabel(
+          displayName(person),
+          years,
+          maxTextWidth,
+          maxTextHeight,
+          baseFont,
+          Math.max(6.5, baseFont * 0.56),
+          maxLines,
+        );
+        if (label) {
+          const textPoint = {
+            x: cx + Math.cos(midRad) * textRadius,
+            y: cy + Math.sin(midRad) * textRadius,
+          };
+          const nameHeight = label.lines.length * label.font * 1.08;
+          const dateHeight = label.showDate ? label.dateFont * 1.38 : 0;
+          const totalHeight = nameHeight + dateHeight;
+          const topY = textPoint.y - totalHeight / 2;
+          const clipId = `fan-text-${generation}-${slot}`;
+          defs.push(`<clipPath id="${clipId}"><path d="${path}"/></clipPath>`);
+          const parts: string[] = [`<g clip-path="url(#${clipId})" data-fan-label="${generation}-${slot}">`];
+          label.lines.forEach((line, index) => {
+            const baseline = topY + label.font * 0.84 + index * label.font * 1.08;
+            parts.push(
+              `<text x="${num(textPoint.x)}" y="${num(baseline)}" text-anchor="middle" font-family="${SERIF}" font-size="${num(label.font)}" font-weight="${generation <= 2 ? 600 : 700}" fill="${ink}">${escapeXml(line)}</text>`,
+            );
+          });
+          if (label.showDate) {
+            const dateBaseline = topY + nameHeight + label.dateFont * 0.97;
+            parts.push(
+              `<text x="${num(textPoint.x)}" y="${num(dateBaseline)}" text-anchor="middle" font-family="${SANS}" font-size="${num(label.dateFont)}" font-weight="700" fill="${subInk}">${escapeXml(years)}</text>`,
+            );
+          }
+          parts.push('</g>');
+          body.push(parts.join(''));
+        }
       }
     }
   }
