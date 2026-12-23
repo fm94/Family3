@@ -554,6 +554,117 @@ describe('readable generation-row layout', () => {
     expect(root2Union?.childPoints.map((p) => p.id)).toEqual([c2.personId]);
   });
 
+  it('keeps a child under its parents when a large parentless in-law couple shares the row', () => {
+    // Mirrors a real tree: a root couple with eight children (InLaw) has no parents of its own; its
+    // daughter K1 married P1, a child of C1 + Achoura. Seating InLaw by a fixed slot next to
+    // C1 + Achoura's sibling run put it — pulled far right by its own children — in front of
+    // Mesbah, the only child of MohamedB + Zahra, and pushed Mesbah far away from his parents.
+    let project = createEmptyProject('In-law seating');
+    const root1 = addStandalonePerson(project, { givenName: 'Root1', gender: 'male' });
+    project = root1.project;
+    const root2 = addStandalonePerson(project, { givenName: 'Root2', gender: 'male' });
+    project = root2.project;
+    const a = addChild(project, root1.personId, null, { givenName: 'A', gender: 'male' });
+    project = a.project;
+    const aSpouse = addPartner(project, a.personId, { givenName: 'ASpouse', gender: 'female' });
+    project = aSpouse.project;
+    const aKid = addChild(project, a.personId, aSpouse.personId, { givenName: 'AKid', gender: 'male' });
+    project = aKid.project;
+    const djelloul = addChild(project, root1.personId, null, { givenName: 'Djelloul', gender: 'male' });
+    project = djelloul.project;
+    const hlima = addChild(project, root2.personId, null, { givenName: 'Hlima', gender: 'female' });
+    project = hlima.project;
+    const mohamedB = addChild(project, root2.personId, null, { givenName: 'MohamedB', gender: 'male' });
+    project = mohamedB.project;
+    project = linkPartner(project, djelloul.personId, hlima.personId).project;
+
+    // Azibi root couple on row 1: their daughter Achoura marries C1 (in-law family next to the
+    // C1 sibling run, exactly like the real tree where Achoura Azibi marries Brahim Meghdouri).
+    const azibi = addStandalonePerson(project, { givenName: 'Azibi', gender: 'male' });
+    project = azibi.project;
+    const azibiWife = addPartner(project, azibi.personId, { givenName: 'AzibiWife', gender: 'female' });
+    project = azibiWife.project;
+    const achoura = addChild(project, azibi.personId, azibiWife.personId, { givenName: 'Achoura', gender: 'female' });
+    project = achoura.project;
+
+    const vera = addStandalonePerson(project, { givenName: 'Vera', gender: 'female' });
+    project = vera.project;
+    const aleksander = addChild(project, vera.personId, null, { givenName: 'Aleksander', gender: 'male' });
+    project = aleksander.project;
+    const gala = addPartner(project, aleksander.personId, { givenName: 'Gala', gender: 'female' });
+    project = gala.project;
+    const farKids = addChildren(project, aleksander.personId, gala.personId, [
+      { givenName: 'Olga', gender: 'female' },
+      { givenName: 'Julia', gender: 'female' },
+    ]);
+    project = farKids.project;
+
+    const zahra = addPartner(project, mohamedB.personId, { givenName: 'Zahra', gender: 'female' });
+    project = zahra.project;
+    const mesbah = addChild(project, mohamedB.personId, zahra.personId, { givenName: 'Mesbah', gender: 'male' });
+    project = mesbah.project;
+    const rabah = addChild(project, mesbah.personId, null, { givenName: 'Rabah', gender: 'male' });
+    project = rabah.project;
+
+    const c1 = addChild(project, djelloul.personId, hlima.personId, { givenName: 'C1', gender: 'male' });
+    project = c1.project;
+    const c2 = addChild(project, djelloul.personId, hlima.personId, { givenName: 'C2', gender: 'male' });
+    project = c2.project;
+    const c3 = addChild(project, djelloul.personId, hlima.personId, { givenName: 'C3', gender: 'male' });
+    project = c3.project;
+    project = linkPartner(project, c1.personId, achoura.personId).project;
+
+    const p1 = addChild(project, c1.personId, achoura.personId, { givenName: 'P1', gender: 'male' });
+    project = p1.project;
+    const hayet = addChild(project, c1.personId, achoura.personId, { givenName: 'Hayet', gender: 'female' });
+    project = hayet.project;
+    project = linkPartner(project, rabah.personId, hayet.personId).project;
+    const arwa = addChild(project, rabah.personId, hayet.personId, { givenName: 'Arwa', gender: 'female' });
+    project = arwa.project;
+
+    // The in-law couple: no parents anywhere in the tree, eight children.
+    const inLaw = addStandalonePerson(project, { givenName: 'InLaw', gender: 'male' });
+    project = inLaw.project;
+    const inLawWife = addPartner(project, inLaw.personId, { givenName: 'InLawWife', gender: 'female' });
+    project = inLawWife.project;
+    const inLawKids = addChildren(
+      project,
+      inLaw.personId,
+      inLawWife.personId,
+      [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ givenName: `K${n}`, gender: n === 1 ? ('female' as const) : ('male' as const) })),
+    );
+    project = inLawKids.project;
+    project = linkPartner(project, p1.personId, inLawKids.personIds[0] as string).project;
+    for (const [index, kid] of inLawKids.personIds.slice(1).entries()) {
+      const spouse = addPartner(project, kid, { givenName: `K${index + 2}Spouse`, gender: 'female' });
+      project = spouse.project;
+    }
+    expectValid(project);
+
+    const layout = fullCheck(project);
+
+    const mohamedCard = layout.people.get(mohamedB.personId) as LayoutPerson;
+    const zahraCard = layout.people.get(zahra.personId) as LayoutPerson;
+    const mesbahCard = layout.people.get(mesbah.personId) as LayoutPerson;
+    const inLawCard = layout.people.get(inLaw.personId) as LayoutPerson;
+    const c1Card = layout.people.get(c1.personId) as LayoutPerson;
+    const parentMidpoint = (mohamedCard.centerX + zahraCard.centerX) / 2;
+
+    // Mesbah sits on the row below his parents (level 2 in this tree).
+    expect(mesbahCard.level).toBe(mohamedCard.level + 1);
+    const level2 = blockIndexByCard(layout, mesbahCard.level);
+    const mesbahBlock = level2.get(mesbahCard.id) as number;
+    const inLawBlock = level2.get(inLawCard.id) as number;
+    const c1Block = level2.get(c1Card.id) as number;
+    // Row order: the sibling run (... C1 + Achoura), Mesbah, then the in-law couple — not
+    // in-law couple, Mesbah.
+    expect(c1Block).toBeLessThan(mesbahBlock);
+    expect(mesbahBlock).toBeLessThan(inLawBlock);
+    expect(inLawBlock - mesbahBlock).toBe(1);
+    // Mesbah is directly under his parents instead of being pushed several cards away.
+    expect(Math.abs(mesbahCard.centerX - parentMidpoint)).toBeLessThan(CARD_W * 2);
+  });
+
   it('handles a single parent without a marriage line', () => {
     let project = createEmptyProject('Single parent');
     const parent = addStandalonePerson(project, { givenName: 'Parent', gender: 'female' });

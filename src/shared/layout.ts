@@ -926,97 +926,133 @@ export function buildLayout(project: Topology): FamilyLayout {
       .filter((b) => b.level === level)
       .sort((a, b) => a.minOrder - b.minOrder || a.id.localeCompare(b.id));
 
-  // ── Row ordering: family groups together, shared children at the boundary
-  const rows: string[][] = Array.from({ length: maxLevel + 1 }, () => []);
-  rows[0] = blocksAtLevel(0).map((b) => b.id);
-  for (let level = 1; level <= maxLevel; level += 1) {
-    const previous = rows[level - 1];
-    const prevIndex = new Map(previous.map((id, i) => [id, i]));
-    const levelBlocks = blocksAtLevel(level);
-    const primaryParent = new Map<string, string>();
-    const otherParents = new Map<string, string[]>();
-    for (const block of levelBlocks) {
-      const parentsHere = [...block.parentBlocks]
-        .filter((p) => prevIndex.has(p))
-        .sort((a, b) => (prevIndex.get(a) ?? 0) - (prevIndex.get(b) ?? 0));
-      if (parentsHere.length === 0) continue;
-      primaryParent.set(block.id, parentsHere[0]);
-      otherParents.set(block.id, parentsHere.slice(1));
-    }
+  // ── Row ordering: family groups together, shared children at the boundary.
+  // Runs twice: the first pass seats parentless blocks with local heuristics, the solver then
+  // reveals where each family actually wants to sit, and the second pass re-seats those blocks
+  // by that ideal position (see below).
+  const orderRows = (
+    preferred: Map<string, number> | null,
+    keys: Map<string, number> | null,
+  ): { rows: string[][]; unanchored: string[] } => {
+    const ordered: string[][] = Array.from({ length: maxLevel + 1 }, () => []);
+    const unanchoredIds: string[] = [];
+    ordered[0] = blocksAtLevel(0).map((b) => b.id);
+    for (let level = 1; level <= maxLevel; level += 1) {
+      const previous = ordered[level - 1] as string[];
+      const prevIndex = new Map(previous.map((id, i) => [id, i]));
+      const levelBlocks = blocksAtLevel(level);
+      const primaryParent = new Map<string, string>();
+      const otherParents = new Map<string, string[]>();
+      for (const block of levelBlocks) {
+        const parentsHere = [...block.parentBlocks]
+          .filter((p) => prevIndex.has(p))
+          .sort((a, b) => (prevIndex.get(a) ?? 0) - (prevIndex.get(b) ?? 0));
+        if (parentsHere.length === 0) continue;
+        primaryParent.set(block.id, parentsHere[0] as string);
+        otherParents.set(block.id, parentsHere.slice(1));
+      }
 
-    const emitted = new Set<string>();
-    const base: string[] = [];
-    const runOf = new Map<string, string>();
-    for (const parentId of previous) {
-      const parent = blocks.get(parentId) as Block;
-      const normal: string[] = [];
-      const sharedWithRight: string[] = [];
-      for (const unionId of parent.unions) {
-        const union = unionById.get(unionId);
-        if (!union) continue;
-        for (const child of union.children) {
-          const childBlockId = groupOf.get(child);
-          if (!childBlockId) continue;
-          const childBlock = blocks.get(childBlockId);
-          if (!childBlock || childBlock.level !== level) continue;
-          if (primaryParent.get(childBlockId) !== parentId) continue;
-          if (emitted.has(childBlockId)) continue;
-          emitted.add(childBlockId);
-          const parentPosition = prevIndex.get(parentId) ?? 0;
-          const hasRightCoParent = (otherParents.get(childBlockId) ?? []).some(
-            (p) => (prevIndex.get(p) ?? 0) > parentPosition,
-          );
-          // A child shared with a co-parent to the right sits at the end of this group so it
-          // becomes the bridge between the two families' children groups.
-          if (hasRightCoParent) sharedWithRight.push(childBlockId);
-          else normal.push(childBlockId);
+      const emitted = new Set<string>();
+      const base: string[] = [];
+      const runOf = new Map<string, string>();
+      for (const parentId of previous) {
+        const parent = blocks.get(parentId) as Block;
+        const normal: string[] = [];
+        const sharedWithRight: string[] = [];
+        for (const unionId of parent.unions) {
+          const union = unionById.get(unionId);
+          if (!union) continue;
+          for (const child of union.children) {
+            const childBlockId = groupOf.get(child);
+            if (!childBlockId) continue;
+            const childBlock = blocks.get(childBlockId);
+            if (!childBlock || childBlock.level !== level) continue;
+            if (primaryParent.get(childBlockId) !== parentId) continue;
+            if (emitted.has(childBlockId)) continue;
+            emitted.add(childBlockId);
+            const parentPosition = prevIndex.get(parentId) ?? 0;
+            const hasRightCoParent = (otherParents.get(childBlockId) ?? []).some(
+              (p) => (prevIndex.get(p) ?? 0) > parentPosition,
+            );
+            // A child shared with a co-parent to the right sits at the end of this group so it
+            // becomes the bridge between the two families' children groups.
+            if (hasRightCoParent) sharedWithRight.push(childBlockId);
+            else normal.push(childBlockId);
+          }
         }
+        const groupRun = `${level}:${parentId}`;
+        for (const id of [...normal, ...sharedWithRight]) runOf.set(id, groupRun);
+        base.push(...normal, ...sharedWithRight);
       }
-      const groupRun = `${level}:${parentId}`;
-      for (const id of [...normal, ...sharedWithRight]) runOf.set(id, groupRun);
-      base.push(...normal, ...sharedWithRight);
-    }
 
-    const unanchored = levelBlocks
-      .map((b) => b.id)
-      .filter((id) => !emitted.has(id))
-      .sort((a, b) => {
-        const ba = blocks.get(a) as Block;
-        const bb = blocks.get(b) as Block;
-        return ba.minOrder - bb.minOrder || a.localeCompare(b);
-      });
-    const order = [...base];
-    for (const uid of unanchored) {
-      let anchorId: string | null = null;
-      for (const other of order) {
-        if (coParents.get(uid)?.has(other)) {
-          anchorId = other;
-          break;
+      const unanchored = levelBlocks
+        .map((b) => b.id)
+        .filter((id) => !emitted.has(id))
+        .sort((a, b) => {
+          const ba = blocks.get(a) as Block;
+          const bb = blocks.get(b) as Block;
+          return ba.minOrder - bb.minOrder || a.localeCompare(b);
+        });
+      const order = [...base];
+      for (const uid of unanchored) {
+        unanchoredIds.push(uid);
+        const pref = preferred?.get(uid);
+        if (pref !== undefined && keys) {
+          // Seat the block where its own family pulls it: among the blocks already placed, find
+          // the first one whose ideal centre lies to the right. Sibling runs stay intact.
+          let index = order.length;
+          for (let i = 0; i < order.length; i += 1) {
+            const key = keys.get(order[i] as string);
+            if (key !== undefined && key > pref) {
+              index = i;
+              break;
+            }
+          }
+          if (index > 0 && index < order.length) {
+            const runId = runOf.get(order[index - 1] as string);
+            if (runId && runOf.get(order[index] as string) === runId) {
+              let start = index - 1;
+              while (start > 0 && runOf.get(order[start - 1] as string) === runId) start -= 1;
+              let end = index;
+              while (end + 1 < order.length && runOf.get(order[end + 1] as string) === runId) end += 1;
+              index = index - start <= end + 1 - index ? start : end + 1;
+            }
+          }
+          order.splice(index, 0, uid);
+          continue;
         }
+        let anchorId: string | null = null;
+        for (const other of order) {
+          if (coParents.get(uid)?.has(other)) {
+            anchorId = other;
+            break;
+          }
+        }
+        if (!anchorId) {
+          order.push(uid);
+          continue;
+        }
+        const anchorIndex = order.indexOf(anchorId);
+        const runId = runOf.get(anchorId);
+        if (!runId) {
+          // Anchor is another unanchored block that was already inserted; sit right before it.
+          order.splice(anchorIndex, 0, uid);
+          continue;
+        }
+        // Never split a sibling group: seat the co-parent just outside the anchor's run on the
+        // nearer side. This keeps all children of one union consecutive while co-parents stay
+        // adjacent to the family their child married into.
+        let start = anchorIndex;
+        let end = anchorIndex;
+        while (start > 0 && runOf.get(order[start - 1]) === runId) start -= 1;
+        while (end + 1 < order.length && runOf.get(order[end + 1]) === runId) end += 1;
+        if (anchorIndex - start <= end - anchorIndex) order.splice(start, 0, uid);
+        else order.splice(end + 1, 0, uid);
       }
-      if (!anchorId) {
-        order.push(uid);
-        continue;
-      }
-      const anchorIndex = order.indexOf(anchorId);
-      const runId = runOf.get(anchorId);
-      if (!runId) {
-        // Anchor is another unanchored block that was already inserted; sit right before it.
-        order.splice(anchorIndex, 0, uid);
-        continue;
-      }
-      // Never split a sibling group: seat the co-parent just outside the anchor's run on the
-      // nearer side. This keeps all children of one union consecutive while co-parents stay
-      // adjacent to the family their child married into.
-      let start = anchorIndex;
-      let end = anchorIndex;
-      while (start > 0 && runOf.get(order[start - 1]) === runId) start -= 1;
-      while (end + 1 < order.length && runOf.get(order[end + 1]) === runId) end += 1;
-      if (anchorIndex - start <= end - anchorIndex) order.splice(start, 0, uid);
-      else order.splice(end + 1, 0, uid);
+      ordered[level] = order;
     }
-    rows[level] = order;
-  }
+    return { rows: ordered, unanchored: unanchoredIds };
+  };
 
   // ── Alignment graph for horizontal placement: parent block ↔ child block
   const edgeMap = new Map<string, WeightedEdge>();
@@ -1037,8 +1073,55 @@ export function buildLayout(project: Topology): FamilyLayout {
       else existing.w = Math.max(existing.w, w);
     }
   }
-  const blockCenterRaw = solveBlockCenters(blocks, rows, [...edgeMap.values()]);
 
+  const firstPass = orderRows(null, null);
+  let rows = firstPass.rows;
+  let blockCenterRaw = solveBlockCenters(blocks, rows, [...edgeMap.values()]);
+
+  // Parentless blocks (in-law couples, single roots) have no parents above to order them, and a
+  // fixed "next to the anchor" slot can put a big root family in front of another family's child
+  // and shove that child away from its parents. Measure where each block's edges want it to sit
+  // (weighted mean of its neighbours' solved centres), seat parentless blocks there, then re-solve.
+  if (firstPass.unanchored.length > 0) {
+    const neighbours = new Map<string, Array<{ id: string; w: number }>>();
+    const linkNeighbour = (a: string, b: string, w: number): void => {
+      const list = neighbours.get(a);
+      if (list) list.push({ id: b, w });
+      else neighbours.set(a, [{ id: b, w }]);
+    };
+    for (const edge of edgeMap.values()) {
+      linkNeighbour(edge.a, edge.b, edge.w);
+      linkNeighbour(edge.b, edge.a, edge.w);
+    }
+    const idealCenter = (id: string): number | null => {
+      const list = neighbours.get(id);
+      if (!list || list.length === 0) return null;
+      let sum = 0;
+      let weight = 0;
+      for (const neighbour of list) {
+        const center = blockCenterRaw.get(neighbour.id);
+        if (center === undefined) continue;
+        sum += center * neighbour.w;
+        weight += neighbour.w;
+      }
+      return weight > 0 ? sum / weight : null;
+    };
+    const keys = new Map<string, number>();
+    for (const [id, center] of blockCenterRaw) keys.set(id, idealCenter(id) ?? center);
+    const preferred = new Map<string, number>();
+    for (const uid of firstPass.unanchored) {
+      const ideal = idealCenter(uid);
+      if (ideal !== null) preferred.set(uid, ideal);
+    }
+    if (preferred.size > 0) {
+      const secondPass = orderRows(preferred, keys);
+      const reordered = secondPass.rows.some((row, level) => row.join('|') !== (rows[level] as string[]).join('|'));
+      if (reordered) {
+        rows = secondPass.rows;
+        blockCenterRaw = solveBlockCenters(blocks, rows, [...edgeMap.values()]);
+      }
+    }
+  }
   // Normalise horizontal coordinates into page coordinates.
   let minLeft = Infinity;
   let maxRight = -Infinity;
