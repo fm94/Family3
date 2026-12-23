@@ -1,4 +1,5 @@
 import type { FamilyProject, Union } from './types';
+import { t, tp } from './i18n';
 import { displayName, familyKey } from './model';
 import { CARD_W, PARTNER_GAP, type FamilyLayout } from './layout';
 
@@ -190,8 +191,8 @@ export function familyToggles(project: FamilyProject, layout: FamilyLayout): Fam
       collapsed: isCollapsed,
       hiddenCount,
       title: isCollapsed
-        ? `Show ${hiddenCount} hidden ${hiddenCount === 1 ? 'person' : 'people'} below ${couple}`
-        : `Hide the children of ${couple}`,
+        ? tp('render.toggleShow', hiddenCount, { couple })
+        : t('render.toggleHide', { couple }),
     });
   }
   return toggles;

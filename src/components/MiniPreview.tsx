@@ -3,6 +3,8 @@ import type { Person, ProjectPreview } from '../shared/types';
 import { buildLayout, CARD_H, CARD_W, type FamilyLayout } from '../shared/layout';
 import { initialsOf } from '../shared/model';
 import { escapeXml, truncateToWidth } from '../shared/render';
+import { t as translate } from '../shared/i18n';
+import { useI18n } from '../lib/locale';
 
 interface MiniPreviewProps {
   preview: ProjectPreview;
@@ -27,7 +29,7 @@ function renderMiniTree(preview: ProjectPreview, layout: FamilyLayout): string {
       const stroke = deceased ? '#EBD3CE' : '#CFE6D9';
       const given = person.givenName.trim();
       const family = person.familyName.trim();
-      const primary = escapeXml(truncateToWidth(given || family || 'Unnamed', 132, 18, -0.15, 'serif'));
+      const primary = escapeXml(truncateToWidth(given || family || translate('model.unnamed'), 132, 18, -0.15, 'serif'));
       const secondary = escapeXml(truncateToWidth(given && family ? family.toUpperCase() : '', 132, 9.5, 1.2, 'sans'));
       return `<g transform="translate(${lp.x.toFixed(1)} ${lp.y.toFixed(1)})">
         <rect width="${CARD_W}" height="${CARD_H}" rx="18" fill="#FFFDF9" fill-opacity="0.96" stroke="${stroke}" stroke-width="1.4"/>
@@ -46,6 +48,7 @@ function renderMiniTree(preview: ProjectPreview, layout: FamilyLayout): string {
 }
 
 export const MiniPreview = memo(function MiniPreview({ preview, className }: MiniPreviewProps) {
+  const { t, locale } = useI18n();
   const layout = useMemo(
     () =>
       buildLayout({
@@ -54,7 +57,7 @@ export const MiniPreview = memo(function MiniPreview({ preview, className }: Min
       }),
     [preview],
   );
-  const svg = useMemo(() => (layout.empty ? '' : renderMiniTree(preview, layout)), [preview, layout]);
+  const svg = useMemo(() => (layout.empty ? '' : renderMiniTree(preview, layout)), [preview, layout, locale]);
 
   if (layout.empty || !svg) {
     return (
@@ -72,7 +75,7 @@ export const MiniPreview = memo(function MiniPreview({ preview, className }: Min
             <path d="M36 68h8M32 68h0M84 68h8M80 68h0" stroke="#C9BBA7" strokeWidth="2.4" strokeLinecap="round" />
           </svg>
         </div>
-        <span>An empty tree, waiting for its first name</span>
+        <span>{t('library.emptyPreview')}</span>
       </div>
     );
   }
@@ -82,7 +85,7 @@ export const MiniPreview = memo(function MiniPreview({ preview, className }: Min
       className={`mini-preview ${className ?? ''}`}
       // Deterministic, fully escaped SVG generated from the project's own preview data.
       dangerouslySetInnerHTML={{ __html: svg }}
-      aria-label={`Preview of ${preview.people.length} family members`}
+      aria-label={t('library.miniPreviewLabel', { count: preview.people.length })}
     />
   );
 });

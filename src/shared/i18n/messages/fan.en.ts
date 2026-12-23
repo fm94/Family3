@@ -1,0 +1,20 @@
+const fan = {
+  'fan.personMissing': 'Choose a person who is in this tree to centre the fan chart.',
+  'fan.eyebrow': 'ANCESTOR FAN CHART',
+  'fan.title': 'Ancestors of {name}',
+  'fan.generation_one': '{count} generation',
+  'fan.generation_other': '{count} generations',
+  'fan.ancestor_one': '{count} ancestor',
+  'fan.ancestor_other': '{count} ancestors',
+  'fan.noAncestorsSubtitle': '{project} · No recorded ancestors yet',
+  'fan.subtitle': '{project} · {generations} · {ancestors}',
+  'fan.legendDad': 'Dad’s side',
+  'fan.legendMom': 'Mom’s side',
+  'fan.legendNotRecorded': 'Not recorded',
+  'fan.aria': 'Ancestor fan chart for {name}',
+  'fan.noneTitle': 'No recorded parents yet',
+  'fan.noneBody': 'Add parents to this person in the tree and they will appear around this fan.',
+  'fan.bornWordMale': 'born {year}',
+  'fan.bornWordFemale': 'born {year}',
+} as const;
+export default fan;

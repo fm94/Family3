@@ -16,6 +16,7 @@ import { renderFanChartSvg, type FanChartData } from '../shared/fanChart';
 import { buildTimeline, renderTimelineSvg } from '../shared/timeline';
 import { displayName } from '../shared/model';
 import { sanitizeFilename } from '../shared/dates';
+import { t } from '../shared/i18n';
 
 const LATIN_EXT =
   'U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF';
@@ -56,7 +57,7 @@ function blobToBase64(blob: Blob): Promise<string> {
       const comma = result.indexOf(',');
       resolve(comma >= 0 ? result.slice(comma + 1) : '');
     };
-    reader.onerror = () => reject(new Error('Could not read font data.'));
+    reader.onerror = () => reject(new Error(t('client.fontReadError')));
     reader.readAsDataURL(blob);
   });
 }
@@ -99,7 +100,7 @@ async function drawSvgToCanvas(
     image.decoding = 'async';
     await new Promise<void>((resolve, reject) => {
       image.onload = () => resolve();
-      image.onerror = () => reject(new Error('The diagram could not be rasterised by this browser.'));
+      image.onerror = () => reject(new Error(t('client.rasteriseFailed')));
       image.src = url;
     });
     try {
@@ -111,7 +112,7 @@ async function drawSvgToCanvas(
     canvas.width = pixelWidth;
     canvas.height = pixelHeight;
     const context = canvas.getContext('2d');
-    if (!context) throw new Error('This browser does not provide a 2D canvas.');
+    if (!context) throw new Error(t('client.noCanvas'));
     context.imageSmoothingEnabled = true;
     context.imageSmoothingQuality = 'high';
     context.setTransform(pixelWidth / svgWidth, 0, 0, pixelHeight / svgHeight, 0, 0);
@@ -127,10 +128,10 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
     try {
       canvas.toBlob((blob) => {
         if (blob) resolve(blob);
-        else reject(new Error('The image is too large for this browser to encode.'));
+        else reject(new Error(t('client.imageTooLarge')));
       }, 'image/png');
     } catch (error) {
-      reject(error instanceof Error ? error : new Error('PNG encoding failed.'));
+      reject(error instanceof Error ? error : new Error(t('client.pngFailed')));
     }
   });
 }
@@ -148,7 +149,7 @@ async function buildPdf(jpegDataUrl: string, plan: ExportPlan, title: string): P
   pdf.addImage(jpegDataUrl, 'JPEG', 0, 0, width, height, undefined, 'FAST');
   pdf.setProperties({
     title,
-    subject: 'Family tree',
+    subject: t('client.defaultTitle'),
     creator: 'Rootline',
     author: title,
   });
@@ -195,13 +196,13 @@ export async function exportFamilyTree(
 ): Promise<ExportResult> {
   const limits = options.limits ?? detectRasterLimits();
   let plan = computeExportPlan(layout, settings, limits);
-  if (layout.empty) throw new Error('Add at least one person before exporting.');
+  if (layout.empty) throw new Error(t('client.needPerson'));
   const slug = `${sanitizeFilename(project.name)}-family-tree`;
   const exportedAt = options.exportedAt ?? new Date();
 
-  options.onProgress?.('Preparing fonts…');
+  options.onProgress?.(t('client.preparingFonts'));
   const fontCss = await loadExportFontCss();
-  options.onProgress?.('Laying out the poster…');
+  options.onProgress?.(t('client.layingOutPoster'));
   const rendered = renderExportSvg(project, layout, {
     fontCss,
     exportedAt,
@@ -220,7 +221,11 @@ export async function exportFamilyTree(
   for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
       if (plan.format === 'png') {
-        options.onProgress?.(attempt === 0 ? 'Rendering high-resolution image…' : `Rendering at a safer size (attempt ${attempt + 1})…`);
+        options.onProgress?.(
+          attempt === 0
+            ? t('client.renderingImage')
+            : t('client.renderingSaferSize', { attempt: attempt + 1 }),
+        );
         const canvas = await drawSvgToCanvas(rendered.svg, rendered.width, rendered.height, plan.pixelWidth, plan.pixelHeight);
         try {
           const blob = await canvasToPngBlob(canvas);
@@ -237,7 +242,11 @@ export async function exportFamilyTree(
         }
       }
 
-      options.onProgress?.(attempt === 0 ? 'Rendering poster image…' : `Rendering at a safer size (attempt ${attempt + 1})…`);
+      options.onProgress?.(
+        attempt === 0
+          ? t('client.renderingPosterImage')
+          : t('client.renderingSaferSize', { attempt: attempt + 1 }),
+      );
       const canvas = await drawSvgToCanvas(rendered.svg, rendered.width, rendered.height, plan.pixelWidth, plan.pixelHeight);
       let dataUrl: string;
       try {
@@ -246,8 +255,8 @@ export async function exportFamilyTree(
         canvas.width = 1;
         canvas.height = 1;
       }
-      if (!dataUrl.startsWith('data:image/jpeg')) throw new Error('The poster image could not be encoded.');
-      options.onProgress?.('Building PDF…');
+      if (!dataUrl.startsWith('data:image/jpeg')) throw new Error(t('client.posterEncodeFailed'));
+      options.onProgress?.(t('client.buildingPdf'));
       const blob = await buildPdf(dataUrl, plan, project.name);
       return { blob, filename: `${slug}.pdf`, plan, widthPx: plan.pixelWidth, heightPx: plan.pixelHeight };
     } catch (error) {
@@ -255,8 +264,8 @@ export async function exportFamilyTree(
       if (attempt < 3) plan = shrinkPlan(plan, 0.72);
     }
   }
-  const detail = lastError instanceof Error ? lastError.message : 'Unknown rendering error';
-  throw new Error(`The export did not finish (${detail}). Try a smaller scale or export as SVG.`);
+  const detail = lastError instanceof Error ? lastError.message : t('client.unknownError');
+  throw new Error(t('client.exportFailed', { detail }));
 }
 
 interface SheetMessages {
@@ -296,7 +305,11 @@ async function exportRenderedSheet(
   for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
       if (plan.format === 'png') {
-        options.onProgress?.(attempt === 0 ? messages.raster : `Rendering at a safer size (attempt ${attempt + 1})…`);
+        options.onProgress?.(
+          attempt === 0
+            ? messages.raster
+            : t('client.renderingSaferSize', { attempt: attempt + 1 }),
+        );
         const canvas = await drawSvgToCanvas(rendered.svg, rendered.width, rendered.height, plan.pixelWidth, plan.pixelHeight);
         try {
           const blob = await canvasToPngBlob(canvas);
@@ -313,7 +326,11 @@ async function exportRenderedSheet(
         }
       }
 
-      options.onProgress?.(attempt === 0 ? messages.poster : `Rendering at a safer size (attempt ${attempt + 1})…`);
+      options.onProgress?.(
+        attempt === 0
+          ? messages.poster
+          : t('client.renderingSaferSize', { attempt: attempt + 1 }),
+      );
       const canvas = await drawSvgToCanvas(rendered.svg, rendered.width, rendered.height, plan.pixelWidth, plan.pixelHeight);
       let dataUrl: string;
       try {
@@ -322,8 +339,8 @@ async function exportRenderedSheet(
         canvas.width = 1;
         canvas.height = 1;
       }
-      if (!dataUrl.startsWith('data:image/jpeg')) throw new Error('The sheet image could not be encoded.');
-      options.onProgress?.('Building PDF…');
+      if (!dataUrl.startsWith('data:image/jpeg')) throw new Error(t('client.sheetEncodeFailed'));
+      options.onProgress?.(t('client.buildingPdf'));
       const blob = await buildPdf(dataUrl, plan, pdfTitle);
       return { blob, filename: `${slug}.pdf`, plan, widthPx: plan.pixelWidth, heightPx: plan.pixelHeight };
     } catch (error) {
@@ -331,8 +348,8 @@ async function exportRenderedSheet(
       if (attempt < 3) plan = shrinkPlan(plan, 0.72);
     }
   }
-  const detail = lastError instanceof Error ? lastError.message : 'Unknown rendering error';
-  throw new Error(`${messages.failure} (${detail}). Try a smaller scale or export as SVG.`);
+  const detail = lastError instanceof Error ? lastError.message : t('client.unknownError');
+  throw new Error(`${messages.failure} (${detail}). ${t('client.exportHint')}`);
 }
 
 /**
@@ -346,14 +363,14 @@ export async function exportFanChart(
 ): Promise<ExportResult> {
   const slug = `${sanitizeFilename(data.projectName)}-ancestor-fan-${sanitizeFilename(displayName(data.focus))}`;
   const exportedAt = options.exportedAt ?? new Date();
-  options.onProgress?.('Preparing fonts…');
+  options.onProgress?.(t('client.preparingFonts'));
   const fontCss = await loadExportFontCss();
-  options.onProgress?.('Drawing the ancestor fan…');
+  options.onProgress?.(t('client.drawingFan'));
   const rendered = renderFanChartSvg(data, { fontCss, exportedAt });
   return exportRenderedSheet(rendered, slug, data.projectName, settings, options, {
-    raster: 'Rendering high-resolution fan chart…',
-    poster: 'Rendering fan chart poster…',
-    failure: 'The fan chart export did not finish',
+    raster: t('client.renderingFan'),
+    poster: t('client.renderingFanPoster'),
+    failure: t('client.fanFailed'),
   });
 }
 
@@ -367,16 +384,16 @@ export async function exportTimeline(
   options: ExportTaskOptions = {},
 ): Promise<ExportResult> {
   const data = buildTimeline(project);
-  if (data.entries.length === 0) throw new Error('Add at least one birth or death year before exporting a timeline.');
+  if (data.entries.length === 0) throw new Error(t('client.timelineNeedDates'));
   const slug = `${sanitizeFilename(project.name)}-life-timeline`;
   const exportedAt = options.exportedAt ?? new Date();
-  options.onProgress?.('Preparing fonts…');
+  options.onProgress?.(t('client.preparingFonts'));
   const fontCss = await loadExportFontCss();
-  options.onProgress?.('Drawing the life timeline…');
+  options.onProgress?.(t('client.drawingTimeline'));
   const rendered = renderTimelineSvg(data, { fontCss, exportedAt });
   return exportRenderedSheet(rendered, slug, project.name, settings, options, {
-    raster: 'Rendering high-resolution timeline…',
-    poster: 'Rendering timeline poster…',
-    failure: 'The timeline export did not finish',
+    raster: t('client.renderingTimeline'),
+    poster: t('client.renderingTimelinePoster'),
+    failure: t('client.timelineFailed'),
   });
 }

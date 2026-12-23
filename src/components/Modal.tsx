@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from './Icon';
+import { useI18n } from '../lib/locale';
 
 interface ModalProps {
   title: string;
@@ -29,6 +30,7 @@ export function Modal({
   className,
   headerAside,
 }: ModalProps) {
+  const { t } = useI18n();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const restoreFocusRef = useRef<Element | null>(null);
@@ -109,7 +111,7 @@ export function Modal({
           <div className="modal-header-aside">
             {headerAside}
             {dismissible && (
-              <button type="button" className="icon-btn modal-close" onClick={onClose} aria-label="Close dialog">
+              <button type="button" className="icon-btn modal-close" onClick={onClose} aria-label={t('common.closeDialog')}>
                 <Icon name="x" size={20} />
               </button>
             )}

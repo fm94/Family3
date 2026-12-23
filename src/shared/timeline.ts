@@ -2,6 +2,7 @@ import type { FamilyProject, Person } from './types';
 import { displayName } from './model';
 import { formatLongDate, yearOf } from './dates';
 import { estimateTextWidth, truncateToWidth } from './render';
+import { t, tp } from './i18n';
 
 /** Logical SVG canvas width of the life-timeline sheet (same width as the fan chart / poster). */
 export const TIMELINE_WIDTH = 2400;
@@ -86,10 +87,6 @@ function escapeXml(value: string): string {
 
 function num(value: number): string {
   return (Math.round(value * 100) / 100).toString();
-}
-
-function plural(count: number, singular: string, pluralWord: string): string {
-  return `${count} ${count === 1 ? singular : pluralWord}`;
 }
 
 /** Pick a tidy year step (1, 2, 5, 10, 20, 25, 50, 100, …) giving at most ~12 axis labels. */
@@ -178,9 +175,11 @@ export function timelineHeight(entryCount: number): number {
 
 /** Lifespan text for the years column: "1887 – 1942", "b. 1902" or "† 1951". */
 export function timelineYearsLabel(entry: Pick<TimelineEntry, 'birthYear' | 'deathYear'>): string {
-  if (entry.birthYear !== null && entry.deathYear !== null) return `${entry.birthYear} – ${entry.deathYear}`;
-  if (entry.birthYear !== null) return `b. ${entry.birthYear}`;
-  if (entry.deathYear !== null) return `† ${entry.deathYear}`;
+  if (entry.birthYear !== null && entry.deathYear !== null) {
+    return t('dates.yearsRange', { birth: entry.birthYear, death: entry.deathYear });
+  }
+  if (entry.birthYear !== null) return t('dates.bornShort', { year: entry.birthYear });
+  if (entry.deathYear !== null) return t('dates.diedShort', { year: entry.deathYear });
   return '';
 }
 
@@ -196,10 +195,10 @@ function renderLegend(plotRight: number): { markup: string; width: number } {
   const row1Y = 86;
   const row2Y = 114;
   const gap = 26;
-  const barLabel = 'Lifespan';
-  const dotLabel = 'Single date';
-  const livingLabel = 'Living';
-  const deceasedLabel = 'Deceased';
+  const barLabel = t('timeline.legendLifespan');
+  const dotLabel = t('timeline.legendSingleDate');
+  const livingLabel = t('timeline.legendLiving');
+  const deceasedLabel = t('timeline.legendDeceased');
   const row1Width = 34 + 8 + measure(barLabel) + gap + 12 + 8 + measure(dotLabel);
   const row2Width = 12 + 8 + measure(livingLabel) + gap + 12 + 8 + measure(deceasedLabel);
   const width = Math.max(row1Width, row2Width);
@@ -238,15 +237,22 @@ export function renderTimelineSvg(data: TimelineData, options: RenderTimelineOpt
   /* ── Header: eyebrow, title, summary, legend ─────────────────────────────── */
   const legend = renderLegend(TIMELINE_PLOT_RIGHT);
   const titleMaxWidth = TIMELINE_PLOT_RIGHT - legend.width - TIMELINE_LABEL_X - 40;
-  const title = fitSingleLine(data.projectName.trim() || 'Untitled family', 44, 26, titleMaxWidth);
+  const title = fitSingleLine(data.projectName.trim() || t('model.untitledFamily'), 44, 26, titleMaxWidth);
   body.push(
-    `<text x="${TIMELINE_LABEL_X}" y="70" font-family="${SANS}" font-size="14" font-weight="800" letter-spacing="3.2" fill="#9A6B45">LIFE TIMELINE</text>`,
+    `<text x="${TIMELINE_LABEL_X}" y="70" font-family="${SANS}" font-size="14" font-weight="800" letter-spacing="3.2" fill="#9A6B45">${escapeXml(t('timeline.eyebrow'))}</text>`,
     `<text x="${TIMELINE_LABEL_X}" y="122" font-family="${SERIF}" font-size="${num(title.font)}" font-weight="600" fill="${INK}">${escapeXml(title.text)}</text>`,
   );
   const summary =
     count === 0
-      ? `${data.projectName} · No dated people yet`
-      : `${plural(data.datedPeople, 'person', 'people')} of ${data.totalPeople} with a birth or death year · ${data.minYear}–${data.maxYear} · ${data.lifespans} lifespan${data.lifespans === 1 ? '' : 's'}, ${plural(data.birthOnly + data.deathOnly, 'single date', 'single dates')}`;
+      ? t('timeline.summaryEmpty', { project: data.projectName })
+      : t('timeline.summary', {
+          people: tp('timeline.people', data.datedPeople),
+          total: data.totalPeople,
+          min: data.minYear,
+          max: data.maxYear,
+          lifespans: tp('timeline.lifespan', data.lifespans),
+          singles: tp('timeline.singleDate', data.birthOnly + data.deathOnly),
+        });
   const subtitle = truncateToWidth(summary, titleMaxWidth, 15, 0, 'sans');
   body.push(
     `<text x="${TIMELINE_LABEL_X}" y="157" font-family="${SANS}" font-size="15" font-weight="500" fill="${MUTED}">${escapeXml(subtitle)}</text>`,
@@ -256,11 +262,11 @@ export function renderTimelineSvg(data: TimelineData, options: RenderTimelineOpt
   /* ── Empty sheet ──────────────────────────────────────────────────────────── */
   if (count === 0) {
     body.push(
-      `<text x="${W / 2}" y="${TIMELINE_FIRST_ROW + 64}" text-anchor="middle" font-family="${SERIF}" font-size="30" font-weight="600" fill="${INK}">No birth or death years yet</text>`,
-      `<text x="${W / 2}" y="${TIMELINE_FIRST_ROW + 98}" text-anchor="middle" font-family="${SANS}" font-size="16" font-weight="500" fill="${MUTED}">Add a year to someone’s birth or death date in the tree and they will line up on this timeline.</text>`,
+      `<text x="${W / 2}" y="${TIMELINE_FIRST_ROW + 64}" text-anchor="middle" font-family="${SERIF}" font-size="30" font-weight="600" fill="${INK}">${escapeXml(t('timeline.emptyTitle'))}</text>`,
+      `<text x="${W / 2}" y="${TIMELINE_FIRST_ROW + 98}" text-anchor="middle" font-family="${SANS}" font-size="16" font-weight="500" fill="${MUTED}">${escapeXml(t('timeline.emptyBody'))}</text>`,
     );
     appendFooter(body, W, H, data.projectName, options.exportedAt ?? new Date());
-    return { svg: wrapSvg(defs, body, W, H, options.fontCss, 'Life timeline'), width: W, height: H };
+    return { svg: wrapSvg(defs, body, W, H, options.fontCss, t('timeline.aria')), width: W, height: H };
   }
 
   const plotSpan = Math.max(1, data.endYear - data.startYear);
@@ -282,7 +288,7 @@ export function renderTimelineSvg(data: TimelineData, options: RenderTimelineOpt
     const x = xOf(todayYear);
     body.push(
       `<line x1="${num(x)}" y1="${TIMELINE_AXIS_Y}" x2="${num(x)}" y2="${num(lastRowBottom + 6)}" stroke="#2E6B57" stroke-width="1.6" stroke-dasharray="7 7" opacity="0.5"/>`,
-      `<text x="${num(x)}" y="196" text-anchor="middle" font-family="${SANS}" font-size="11.5" font-weight="800" letter-spacing="1.6" fill="#2E6B57">TODAY</text>`,
+      `<text x="${num(x)}" y="196" text-anchor="middle" font-family="${SANS}" font-size="11.5" font-weight="800" letter-spacing="1.6" fill="#2E6B57">${escapeXml(t('timeline.today'))}</text>`,
     );
   }
 
@@ -371,14 +377,14 @@ export function renderTimelineSvg(data: TimelineData, options: RenderTimelineOpt
 
   body.push(marks.join(''));
   appendFooter(body, W, H, data.projectName, options.exportedAt ?? new Date());
-  return { svg: wrapSvg(defs, body, W, H, options.fontCss, 'Life timeline'), width: W, height: H };
+  return { svg: wrapSvg(defs, body, W, H, options.fontCss, t('timeline.aria')), width: W, height: H };
 }
 
 function appendFooter(body: string[], W: number, H: number, projectName: string, exportedAt: Date): void {
   body.push(
     `<line x1="88" y1="${H - 64}" x2="${W - 88}" y2="${H - 64}" stroke="#E4D7C6" stroke-width="1.5"/>`,
     `<text x="88" y="${H - 31}" font-family="${SANS}" font-size="13" font-weight="600" fill="#8B7E6F">Rootline · ${escapeXml(projectName)}</text>`,
-    `<text x="${W - 88}" y="${H - 31}" text-anchor="end" font-family="${SANS}" font-size="13" font-weight="600" fill="#8B7E6F">Exported ${escapeXml(formatLongDate(exportedAt))}</text>`,
+    `<text x="${W - 88}" y="${H - 31}" text-anchor="end" font-family="${SANS}" font-size="13" font-weight="600" fill="#8B7E6F">${escapeXml(t('client.exportedOn', { date: formatLongDate(exportedAt) }))}</text>`,
   );
 }
 

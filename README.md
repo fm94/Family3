@@ -23,6 +23,7 @@ Rootline turns names, dates and fragments of family memory into a beautifully dr
   - **SVG vector** with fonts and photos embedded, limited only by your design tool.
   - Optional poster framing (family name, legend, export date and footer) and automatic adjustment when a tree exceeds a browser's canvas limit.
 - **Works on phones.** The editor becomes a full-screen inspector drawer on small screens, touch pan/zoom/pinch are supported, and the app can be added to an iPhone home screen.
+- **French interface, English one click away.** Rootline ships in French: every screen, dialog, help tip, validation message, server error and exported sheet (tree poster, ancestor fan chart, life timeline) is written in French. The compact **FR / EN** switch in the library and editor headers changes the language instantly, remembers the choice in the browser (`localStorage`), updates `<html lang>` and the page title, and makes the API answer in the chosen language (`X-Rootline-Locale`). English stays available as the reference copy; the `ROOTLINE_LANG` variable sets which language the server uses when a request does not ask for one.
 
 ![Printed poster export of the demo family](docs/screenshots/poster.png)
 
@@ -188,6 +189,7 @@ Copy `.env.example` to `.env` to override defaults; environment variables also w
 | `DATA_DIR` | `./data` | Folder for saved project JSON files. Relative to the working directory. |
 | `STATIC_DIR` | `./dist` | Built web assets served by the production server. |
 | `API_PORT` | `PORT` during dev | Port of the API server that the Vite dev server proxies to. |
+| `ROOTLINE_LANG` | `fr` | Default language of API replies (`fr` or `en`). Browsers override it per request with the `X-Rootline-Locale` header (the app sends its active language automatically). |
 
 ## Development
 
@@ -203,7 +205,7 @@ npm run dev
 | `npm run dev` | API + Vite dev server with HMR. |
 | `npm run build` | Type-check (`tsc --noEmit`), build the client (`dist/`) and bundle the server (`dist-server/`). |
 | `npm start` | Run the production server from `dist-server/index.js`, serving `dist/`. |
-| `npm test` | Vitest unit + API integration tests (model, dates, validation, layout, renderer, fan chart, timeline, export planner, HTTP API). |
+| `npm test` | Vitest unit + API integration tests (model, dates, validation, layout, renderer, fan chart, timeline, i18n catalogues/plural rules, export planner, HTTP API). |
 | `npm run test:e2e` | Build, then run Playwright on desktop (1440×900) and an iPhone 13 viewport. Starts its own server on port 8790 with a temporary data directory. |
 | `npm run test:all` | `npm test` followed by `npm run test:e2e`. |
 
@@ -223,17 +225,18 @@ src/
     fanChart.ts    ancestor fan data builder + 180° fan SVG renderer (sides, portraits, rotated labels, dashed slots)
     timeline.ts    life-timeline data builder + year-axis SVG sheet renderer (bars, dots, repeated axis)
     exportPlan.ts  pixel/page dimensions, DPI, raster limits and adjustment
+    i18n/          typed message layer: index.ts (t, tp, locale store), messages/*.en.ts + *.fr.ts per area
     demo.ts        the 35-person Marchetti–Novák demo family
-  components/      TreeCanvas, Inspector, AddRelationModal, ExportModal, SearchBox, MiniPreview, dialogs…
+  components/      TreeCanvas, Inspector, AddRelationModal, ExportModal, SearchBox, MiniPreview, LanguageSwitch, dialogs…
   pages/           LibraryPage, EditorPage
-  lib/             API client, editor store (undo/redo, autosave, conflict state), photo resize
+  lib/             API client, editor store (undo/redo, autosave, conflict state), photo resize, locale hook (useI18n)
 server/
   app.ts           Express API: list/create/get/update/rename/duplicate/delete/import, static SPA fallback
   store.ts         atomic JSON files in DATA_DIR, optimistic concurrency via revision
 tests/
-  unit/            ops, generations, layout invariants, renderer, fan chart, timeline, validation, dates, export plans
+  unit/            ops, generations, layout invariants, renderer, fan chart, timeline, i18n, validation, dates, export plans
   server/          API contract, conflicts, rolling backups, import, path-safety, damaged-file handling
-  e2e/             Playwright flows: build/edit/save/reload, library lifecycle, link highlighting, layout modes, folding families, tree, fan & timeline exports, conflicts
+  e2e/             Playwright flows: build/edit/save/reload, library lifecycle, link highlighting, layout modes, folding families, tree, fan & timeline exports, conflicts, French default & language switch
 ```
 
 A few design decisions that matter:
@@ -245,6 +248,7 @@ A few design decisions that matter:
 - **Life timelines share the fan chart's export pipeline.** `buildTimeline` filters people with a parsed year, sorts by birth (then death, then name) and picks the axis step; `renderTimelineSvg` draws the rows, the bars and dots on the year grid, the repeated axis bands and the "Today" marker as self-contained SVG. `exportTimeline` and `exportFanChart` both go through `exportRenderedSheet` (font embedding, SVG passthrough, canvas raster with automatic shrink on failure, single-page PDF), so a new sheet type only has to produce SVG and its logical size.
 - **Ancestor fan charts are a separate, deterministic renderer.** `buildAncestorFan` builds a binary slot map from parent unions: slot `k*2` is a father and `k*2+1` a mother, so the left half naturally holds paternal ancestors and the right half maternal ones; single parents land on their matching side, and a per-branch ancestor set stops malformed cycles. Missing parents of known people stay `null` and render as dashed wedges while deeper empty branches stay blank. `renderFanChartSvg` draws the 180° wedges, fit-to-wedge labels — horizontal on wide rings, rotated along the radius (with a given-name fallback) on slivers narrower than 9° or 85 % of the ring — portrait circles (clipped with `<clipPath>`), medallion and poster chrome as self-contained SVG, which `exportFanChart` rasterises through the same font-embedding, canvas-limit retry and PDF pipeline as the tree.
 - **One renderer for editor and export.** `renderTreeSvg` and `renderExportSvg` build the same cards from the layout. The editor adds invisible connector hit areas, the link highlight and endpoint rings, the person selection ring and the ••• menu; export leaves those out, adds poster framing and embeds the same web fonts.
+- **One small typed message catalogue drives the whole interface.** `src/shared/i18n/index.ts` exposes `t(key, params)` and `tp(pluralKey, count, params)`; messages live in flat dotted-key fragments under `src/shared/i18n/messages/<area>.{en,fr}.ts` and the French catalogue is typed as `Record<keyof typeof en, string>`, so a missing or extra translation is a compile error (a unit test also checks key parity, `{placeholder}` parity, duplicate keys and `_one`/`_other` plural pairs). The default locale of the shared code is English so pure functions and unit tests are deterministic; `initLocale()` in `src/lib/locale.ts` boots the browser app in French (or the stored `rootline-locale`), React components subscribe through `useI18n()`, and the SVG renderers read the active locale at render time so exported posters, fans and timelines follow the interface language. The API client sends `X-Rootline-Locale`; the Express app switches the locale per request (default `ROOTLINE_LANG` or `fr` in production) and restores it afterwards. French typography is respected in the catalogue (typographic apostrophes, « guillemets », no-break spaces before `:` `;` `!` `?`).
 - **Optimistic concurrency on the server.** Every project has a `revision`; `PUT /api/projects/:id` requires `baseRevision` and returns `409` with the current server copy when stale. The UI turns that into the three-way conflict dialog. Writes use a temporary file + rename so a crash cannot leave a half-written tree.
 - **No framework on the server, no database.** Express 5 plus JSON files. The entire app is a single Node process, which makes it easy to run on a laptop, a Raspberry Pi or a small VPS.
 

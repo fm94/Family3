@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Modal } from './Modal';
 import { Icon } from './Icon';
+import { useI18n } from '../lib/locale';
 
 interface ConfirmDialogProps {
   title: string;
@@ -18,13 +19,15 @@ export function ConfirmDialog({
   title,
   message,
   confirmLabel,
-  cancelLabel = 'Cancel',
+  cancelLabel,
   danger = false,
   busy = false,
   error,
   onConfirm,
   onClose,
 }: ConfirmDialogProps) {
+  const { t } = useI18n();
+  const cancelText = cancelLabel ?? t('common.cancel');
   return (
     <Modal title={title} onClose={busy ? () => undefined : onClose} size="sm" dismissible={!busy}>
       <div className="confirm-body">{message}</div>
@@ -35,7 +38,7 @@ export function ConfirmDialog({
       )}
       <div className="modal-actions">
         <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>
-          {cancelLabel}
+          {cancelText}
         </button>
         <button
           type="button"

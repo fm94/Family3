@@ -46,6 +46,7 @@ import {
 import { ApiError, api } from '../lib/api';
 import { useEditorStore } from '../lib/useEditorStore';
 import { useMediaQuery } from '../lib/useMediaQuery';
+import { useI18n } from '../lib/locale';
 import { TreeCanvas, type TreeCanvasHandle } from '../components/TreeCanvas';
 import { BrandMark } from '../components/BrandMark';
 import { Icon } from '../components/Icon';
@@ -58,9 +59,22 @@ import { SearchBox } from '../components/SearchBox';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { HelpModal } from '../components/HelpModal';
 import { ConflictModal } from '../components/ConflictModal';
+import { LanguageSwitch } from '../components/LanguageSwitch';
 import type { ExportResult } from '../lib/exportClient';
 
 const PANEL_INSET = 418;
+
+const LAYOUT_LABEL_KEYS = {
+  generations: 'editor.layoutGenerations',
+  compact: 'editor.layoutCompact',
+  center: 'editor.layoutCenter',
+} as const;
+
+const LAYOUT_DESC_KEYS = {
+  generations: 'editor.layoutGenerationsDesc',
+  compact: 'editor.layoutCompactDesc',
+  center: 'editor.layoutCenterDesc',
+} as const;
 
 /* ───────────────────────────── tiny helpers ────────────────────────────────── */
 
@@ -71,6 +85,7 @@ function TitleEditor({
   name: string;
   onRename: (value: string) => void;
 }) {
+  const { t } = useI18n();
   const [draft, setDraft] = useState(name);
   const focusedRef = useRef(false);
 
@@ -92,15 +107,15 @@ function TitleEditor({
       }}
       onBlur={() => {
         focusedRef.current = false;
-        const clean = draft.trim().slice(0, 100) || 'Untitled family';
+        const clean = draft.trim().slice(0, 100) || t('editor.untitledFamily');
         setDraft(clean);
         onRename(clean);
       }}
       onKeyDown={(event) => {
         if (event.key === 'Enter') event.currentTarget.blur();
       }}
-      placeholder="Untitled family"
-      aria-label="Family tree name"
+      placeholder={t('editor.untitledFamily')}
+      aria-label={t('editor.familyTreeName')}
       maxLength={100}
       spellCheck={false}
       autoComplete="off"
@@ -149,6 +164,7 @@ function EmptyTreeArt() {
 }
 
 function EditorLoading() {
+  const { t } = useI18n();
   return (
     <div className="editor-root">
       <header className="topbar topbar--ghost">
@@ -159,7 +175,7 @@ function EditorLoading() {
       <div className="editor-loading" role="status" aria-live="polite">
         <div className="loading-paper">
           <span className="spinner" aria-hidden="true" />
-          <p>Opening your family archive…</p>
+          <p>{t('editor.openingArchive')}</p>
         </div>
       </div>
     </div>
@@ -175,25 +191,30 @@ function EditorProblem({
   message?: string;
   onRetry?: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <div className="problem-page">
       <div className="problem-card">
         <BrandMark size={46} />
-        <p className="eyebrow">{kind === 'missing' ? 'NOT IN THE ARCHIVE' : 'SOMETHING WENT WRONG'}</p>
-        <h1>{kind === 'missing' ? 'We couldn’t find that family tree' : 'This tree could not be opened'}</h1>
+        <p className="eyebrow">
+          {kind === 'missing' ? t('editor.problemMissingEyebrow') : t('editor.problemErrorEyebrow')}
+        </p>
+        <h1>
+          {kind === 'missing' ? t('editor.problemMissingTitle') : t('editor.problemErrorTitle')}
+        </h1>
         <p>
           {kind === 'missing'
-            ? 'It may have been deleted, or the link is incomplete. Your other projects are safe in the library.'
-            : message || 'The server did not answer as expected. Check that it is running and try again.'}
+            ? t('editor.problemMissingBody')
+            : message || t('editor.problemErrorBody')}
         </p>
         <div className="problem-actions">
           {onRetry && (
             <button type="button" className="btn btn-primary" onClick={onRetry}>
-              <Icon name="refresh" size={18} /> Try again
+              <Icon name="refresh" size={18} /> {t('common.retry')}
             </button>
           )}
           <Link to="/" className="btn btn-soft">
-            <Icon name="arrowLeft" size={18} /> Back to projects
+            <Icon name="arrowLeft" size={18} /> {t('editor.backToProjects')}
           </Link>
         </div>
       </div>
@@ -232,6 +253,7 @@ interface FocusRequest {
 /* ───────────────────────────── editor ─────────────────────────────────────── */
 
 function Editor({ initialProject }: { initialProject: FamilyProject }) {
+  const { t, tp, locale } = useI18n();
   const navigate = useNavigate();
   const store = useEditorStore(initialProject.id, initialProject);
   const project = store.project;
@@ -303,7 +325,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
     if (!union) return null;
     const nameOf = (id: string) => {
       const person = viewProject.people.find((item) => item.id === id);
-      return person ? displayName(person) : 'Unknown';
+      return person ? displayName(person) : t('editor.unknown');
     };
     const partners = union.partners.map(nameOf);
     const children = union.children.map(nameOf);
@@ -313,10 +335,10 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
       title: partners.join(' & '),
       detail:
         children.length === 0
-          ? 'Partners'
-          : `Parent of ${shown.join(', ')}${more > 0 ? ` +${more} more` : ''}`,
+          ? t('editor.partners')
+          : `${t('editor.parentOf', { names: shown.join(', ') })}${more > 0 ? ` ${t('editor.moreCount', { count: more })}` : ''}`,
     };
-  }, [layout, viewProject.people, selectedUnionId]);
+  }, [layout, viewProject.people, selectedUnionId, t, locale]);
   const selectedLinkRef = useRef<typeof selectedLink>(null);
   selectedLinkRef.current = selectedLink;
   const menuPerson = menu ? viewProject.people.find((person) => person.id === menu.personId) ?? null : null;
@@ -380,7 +402,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
   const handleShowAllFamilies = useCallback(() => {
     if ((store.projectRef.current.collapsedFamilies ?? []).length === 0) return;
     store.mutate((current) => ({ ...current, collapsedFamilies: [] }));
-    showToast('All folded branches are shown again.', { tone: 'success' });
+    showToast(t('editor.allBranchesShown'), { tone: 'success' });
   }, [store, showToast]);
 
   const changeLayoutMode = (next: LayoutMode): void => {
@@ -436,7 +458,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
 
   const handleRename = useCallback(
     (value: string) => {
-      const clean = value.trim().slice(0, 100) || 'Untitled family';
+      const clean = value.trim().slice(0, 100) || t('editor.untitledFamily');
       if (clean === store.projectRef.current.name) return;
       store.mutate((current) => renameProject(current, clean), 'project-title');
     },
@@ -507,12 +529,12 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
       if (folding) {
         showToast(
           hidden > 0
-            ? `Folded ${hidden} ${hidden === 1 ? 'person' : 'people'} away — the tree was redrawn.`
-            : 'Branch folded — the tree was redrawn.',
+            ? tp('editor.foldedPeople', hidden)
+            : t('editor.branchFolded'),
           { tone: 'success' },
         );
       } else {
-        showToast('Branch shown again.', { tone: 'success' });
+        showToast(t('editor.branchShown'), { tone: 'success' });
       }
     },
     [store, showToast],
@@ -544,7 +566,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
   const handleAddSubmit = useCallback(
     (anchorId: string | undefined, payload: AddPayload): string | null => {
       const current = store.projectRef.current;
-      if (payload.kind !== 'standalone' && !anchorId) return 'Missing the person this should be attached to.';
+      if (payload.kind !== 'standalone' && !anchorId) return t('editor.errorMissingAnchor');
       try {
         let next: FamilyProject;
         let resultPersonId: string;
@@ -553,7 +575,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
 
         if (payload.mode === 'new') {
           const inputs = payload.inputs;
-          if (inputs.length === 0) return 'Add at least one person.';
+          if (inputs.length === 0) return t('editor.errorAddAtLeastOne');
           if (payload.kind === 'standalone') {
             const result = addStandalonePerson(current, inputs[0]);
             next = result.project;
@@ -591,22 +613,36 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
 
         store.commit(next);
         const added = next.people.find((person) => person.id === resultPersonId);
-        const addedName = added ? displayName(added) : 'Person';
+        const addedName = added ? displayName(added) : t('editor.personFallback');
         let message: string;
         if (payload.mode === 'link') {
-          message = `Linked ${addedName} as ${payload.kind === 'partner' ? 'partner' : payload.kind === 'child' ? 'child' : 'parent'}.`;
+          const relKind =
+            payload.kind === 'partner'
+              ? t('editor.relationPartner')
+              : payload.kind === 'child'
+                ? t('editor.relationChild')
+                : t('editor.relationParent');
+          message = t('editor.linkedAs', { name: addedName, kind: relKind });
         } else if (payload.kind === 'standalone') {
-          message = peopleCount === 0 ? `${addedName} is the first branch of this tree.` : `Added ${addedName}.`;
+          message = peopleCount === 0 ? t('editor.firstBranch', { name: addedName }) : t('editor.addedPerson', { name: addedName });
         } else if (payload.kind === 'child' && addedChildren > 1) {
-          message = `Added ${addedChildren} children to ${anchor ? shortName(anchor) : 'the family'}.`;
+          message = tp('editor.addedChildren', addedChildren, { anchor: anchor ? shortName(anchor) : t('editor.theFamily') });
         } else {
-          message = `Added ${addedName} as ${payload.kind === 'partner' ? `${anchor ? shortName(anchor) : 'a'}'s partner` : payload.kind}.`;
+          const relKind =
+            payload.kind === 'partner'
+              ? anchor
+                ? t('editor.partnerOf', { name: shortName(anchor) })
+                : t('editor.aPartner')
+              : payload.kind === 'child'
+                ? t('editor.relationChild')
+                : t('editor.relationParent');
+          message = t('editor.addedAs', { name: addedName, kind: relKind });
         }
         finishAdd(resultPersonId, message);
         return null;
       } catch (error) {
         if (error instanceof ModelError) return error.message;
-        return error instanceof Error ? error.message : 'Could not complete that change.';
+        return error instanceof Error ? error.message : t('editor.errorChangeFailed');
       }
     },
     [store, finishAdd, peopleCount],
@@ -619,9 +655,9 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
     if (state === 'saved' || state === 'saving' || state === 'conflict') return;
     const ok = await store.saveNow();
     if (ok) {
-      showToast('All changes saved.', { tone: 'success' });
+      showToast(t('editor.allChangesSaved'), { tone: 'success' });
     } else {
-      showToast('Saving failed — your changes are still here. Use the save status above the tree to retry.', { tone: 'error' });
+      showToast(t('editor.savingFailedLong'), { tone: 'error' });
     }
   }, [showToast, store]);
 
@@ -631,7 +667,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
       allowLeaveRef.current = true;
       navigate('/');
     } else {
-      showToast('Your latest changes could not be saved yet. Please resolve the save status, then try again.', { tone: 'error' });
+      showToast(t('editor.backSaveFailed'), { tone: 'error' });
     }
   }, [navigate, showToast, store]);
 
@@ -650,13 +686,13 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
   const announceUndoable = useCallback(
     (message: string, targetDepth: number) => {
       showToast(message, {
-        actionLabel: 'Undo',
+        actionLabel: t('editor.undo'),
         onAction: () => {
           if (store.historyDepthRef.current === targetDepth) {
             store.undo();
-            showToast('Undone.', { tone: 'success' });
+            showToast(t('editor.undone'), { tone: 'success' });
           } else {
-            showToast('Newer edits happened after that action — use the Undo button to step back safely.', { tone: 'error' });
+            showToast(t('editor.newerEdits'), { tone: 'error' });
           }
         },
       });
@@ -674,28 +710,28 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
         if (selectedIdRef.current === confirm.personId) setSelectedId(null);
         setMenu(null);
         setConfirm(null);
-        announceUndoable(`${confirm.name} was removed from the tree.`, targetDepth);
+        announceUndoable(t('editor.personRemoved', { name: confirm.name }), targetDepth);
       } else if (confirm.kind === 'unlink-partner') {
         store.commit(unlinkPartner(current, confirm.unionId, confirm.personId).project);
         setConfirm(null);
         announceUndoable(
           confirm.childCount > 0
-            ? `${confirm.anchorName} and ${confirm.partnerName} are no longer linked as partners; the children stay with ${confirm.partnerName}.`
-            : `${confirm.anchorName} and ${confirm.partnerName} are no longer linked as partners.`,
+            ? t('editor.unlinkedPartnersChildren', { anchor: confirm.anchorName, partner: confirm.partnerName })
+            : t('editor.unlinkedPartners', { anchor: confirm.anchorName, partner: confirm.partnerName }),
           targetDepth,
         );
       } else if (confirm.kind === 'unlink-single') {
         store.commit(unlinkPartner(current, confirm.unionId, confirm.personId).project);
         setConfirm(null);
-        announceUndoable(`The single-parent family around ${confirm.anchorName} was removed.`, targetDepth);
+        announceUndoable(t('editor.singleParentFamilyRemoved', { name: confirm.anchorName }), targetDepth);
       } else {
         store.commit(unlinkChild(current, confirm.personId).project);
         setConfirm(null);
-        announceUndoable(`${confirm.name} is no longer linked to their parents.`, targetDepth);
+        announceUndoable(t('editor.unlinkedFromParents', { name: confirm.name }), targetDepth);
       }
     } catch (error) {
       setConfirm(null);
-      showToast(error instanceof Error ? error.message : 'Could not complete that change.', { tone: 'error' });
+      showToast(error instanceof Error ? error.message : t('editor.errorChangeFailed'), { tone: 'error' });
     }
   }, [announceUndoable, confirm, showToast, store]);
 
@@ -703,7 +739,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
 
   const handleConflictReload = useCallback(() => {
     store.resolveConflictReload();
-    showToast('Loaded the latest saved version.', { tone: 'success' });
+    showToast(t('editor.latestLoaded'), { tone: 'success' });
   }, [showToast, store]);
 
   const handleConflictOverwrite = useCallback(() => store.resolveConflictOverwrite(), [store]);
@@ -785,24 +821,26 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
   let saveTitle: string;
   let saveIcon: ReactNode;
   if (saveInfo.state === 'saved') {
-    saveLabel = saveInfo.lastSavedAt ? `Saved ${formatClock(saveInfo.lastSavedAt)}` : 'Saved';
-    saveTitle = 'All changes are saved on your server';
+    saveLabel = saveInfo.lastSavedAt
+      ? t('editor.savedAt', { time: formatClock(saveInfo.lastSavedAt) })
+      : t('editor.saved');
+    saveTitle = t('editor.savedTitle');
     saveIcon = <Icon name="check" size={13} strokeWidth={2.3} />;
   } else if (saveInfo.state === 'dirty') {
-    saveLabel = 'Unsaved changes · Save now';
-    saveTitle = 'Save now (Ctrl/⌘ S) — changes also save automatically';
+    saveLabel = t('editor.unsavedChanges');
+    saveTitle = t('editor.unsavedTitle');
     saveIcon = <span className="save-dot" />;
   } else if (saveInfo.state === 'saving') {
-    saveLabel = 'Saving…';
-    saveTitle = 'Saving to your server';
+    saveLabel = t('editor.saving');
+    saveTitle = t('editor.savingTitle');
     saveIcon = <span className="spinner spinner--xs" aria-hidden="true" />;
   } else if (saveInfo.state === 'conflict') {
-    saveLabel = 'Save conflict · Resolve';
-    saveTitle = 'Resolve the save conflict';
+    saveLabel = t('editor.conflict');
+    saveTitle = t('editor.conflictTitle');
     saveIcon = <Icon name="alert" size={13} />;
   } else {
-    saveLabel = 'Save failed · Retry';
-    saveTitle = saveInfo.error || 'Saving failed — click to retry';
+    saveLabel = t('editor.saveFailed');
+    saveTitle = saveInfo.error || t('editor.saveFailedTitle');
     saveIcon = <Icon name="alert" size={13} />;
   }
 
@@ -810,64 +848,63 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
   if (confirm) {
     let title = '';
     let message: ReactNode = null;
-    let confirmLabel = 'Confirm';
+    let confirmLabel = t('editor.confirm');
     if (confirm.kind === 'delete') {
-      title = `Delete ${confirm.name}?`;
+      title = t('editor.deleteTitle', { name: confirm.name });
       message = (
         <>
           <p>
-            This removes <strong>{confirm.name}</strong> from the tree and every relationship they are part of.
-            Relatives stay in the family — children remain linked to their other parent where possible.
+            {t('editor.deleteMessageStart')} <strong>{confirm.name}</strong>{' '}
+            {t('editor.deleteMessageRest')}
           </p>
-          <p className="confirm-note">You can undo this straight afterwards.</p>
+          <p className="confirm-note">{t('editor.undoNote')}</p>
         </>
       );
-      confirmLabel = 'Delete person';
+      confirmLabel = t('editor.deletePerson');
     } else if (confirm.kind === 'unlink-partner') {
-      title = 'Unlink this partner?';
+      title = t('editor.unlinkPartnerTitle');
       message = (
         <>
           <p>
-            <strong>{confirm.anchorName}</strong> and <strong>{confirm.partnerName}</strong> will no longer be shown
-            as partners. Both people stay in the tree.
+            <strong>{confirm.anchorName}</strong> {t('editor.and')} <strong>{confirm.partnerName}</strong>{' '}
+            {t('editor.unlinkPartnerAfter')}
           </p>
           {confirm.childCount > 0 && (
             <p>
-              Their {confirm.childCount === 1 ? 'child stays' : `${confirm.childCount} children stay`} linked to{' '}
-              <strong>{confirm.partnerName}</strong> as a single parent. Nothing is deleted.
+              {tp('editor.childStays', confirm.childCount)} <strong>{confirm.partnerName}</strong>{' '}
+              {t('editor.childStaysAfter')}
             </p>
           )}
-          <p className="confirm-note">You can undo this straight afterwards.</p>
+          <p className="confirm-note">{t('editor.undoNote')}</p>
         </>
       );
-      confirmLabel = 'Unlink partner';
+      confirmLabel = t('editor.unlinkPartner');
     } else if (confirm.kind === 'unlink-single') {
-      title = 'Remove this single-parent family?';
+      title = t('editor.removeSingleFamilyTitle');
       message = (
         <>
           <p>
-            This removes the single-parent family connecting <strong>{confirm.anchorName}</strong> and{' '}
-            {confirm.childCount === 1 ? 'their child' : `their ${confirm.childCount} children`}. Everyone stays in the
-            tree, but {confirm.childCount === 1 ? 'the child' : 'the children'} will no longer be shown as children of{' '}
-            {confirm.anchorName}.
+            {t('editor.removeSingleFamilyConnect')} <strong>{confirm.anchorName}</strong>{' '}
+            {t('editor.and')} {tp('editor.theirChildren', confirm.childCount)}.{' '}
+            {tp('editor.singleFamilyTail', confirm.childCount, { name: confirm.anchorName })}
           </p>
-          <p className="confirm-note">You can undo this straight afterwards.</p>
+          <p className="confirm-note">{t('editor.undoNote')}</p>
         </>
       );
-      confirmLabel = 'Remove family';
+      confirmLabel = t('editor.removeFamily');
     } else {
-      title = `Unlink ${confirm.name} from their parents?`;
+      title = t('editor.unlinkParentsTitle', { name: confirm.name });
       message = (
         <>
           <p>
-            <strong>{confirm.name}</strong> will no longer be shown as the child of{' '}
-            <strong>{confirm.parentNames}</strong>. {confirm.name} — and any partner or children they have — stay
-            exactly as they are.
+            <strong>{confirm.name}</strong> {t('editor.unlinkParentsAfterName')}{' '}
+            <strong>{confirm.parentNames}</strong>
+            {t('editor.unlinkParentsRest', { name: confirm.name })}
           </p>
-          <p className="confirm-note">You can undo this straight afterwards.</p>
+          <p className="confirm-note">{t('editor.undoNote')}</p>
         </>
       );
-      confirmLabel = 'Unlink parents';
+      confirmLabel = t('editor.unlinkParents');
     }
     confirmDialog = (
       <ConfirmDialog
@@ -886,19 +923,29 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
     let detail: string;
     if (result.plan.format === 'png') detail = `${result.plan.pixelWidth.toLocaleString()} × ${result.plan.pixelHeight.toLocaleString()} px`;
     else if (result.plan.format === 'pdf') {
-      detail = `${(result.plan.pdfPageWidthPt / 72).toFixed(1)} × ${(result.plan.pdfPageHeightPt / 72).toFixed(1)} in poster`;
-    } else detail = `${result.plan.svgWidth.toLocaleString()} × ${result.plan.svgHeight.toLocaleString()} vector units`;
+      detail = t('editor.exportPosterDetail', {
+        width: (result.plan.pdfPageWidthPt / 72).toFixed(1),
+        height: (result.plan.pdfPageHeightPt / 72).toFixed(1),
+      });
+    } else
+      detail = t('editor.exportVectorDetail', {
+        width: result.plan.svgWidth.toLocaleString(),
+        height: result.plan.svgHeight.toLocaleString(),
+      });
     const label = result.plan.format.toUpperCase();
-    showToast(`${label} exported · ${detail}${result.plan.capped ? ' · adjusted to fit browser limits' : ''}`, {
-      tone: 'success',
-    });
+    showToast(
+      `${t('editor.exported', { format: label, detail })}${result.plan.capped ? ` · ${t('editor.exportCapped')}` : ''}`,
+      {
+        tone: 'success',
+      },
+    );
   };
 
   return (
     <div className="editor-root">
       <header className="topbar">
         <div className="topbar-left">
-          <Link to="/" className="brand-link" aria-label="Rootline — all projects">
+          <Link to="/" className="brand-link" aria-label={t('editor.brandLinkAria')}>
             <BrandMark size={34} withWordmark />
           </Link>
           <span className="topbar-divider brand-divider" aria-hidden="true" />
@@ -906,11 +953,11 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
             type="button"
             className="topbar-back"
             onClick={() => void handleBack()}
-            title="Save and go back to all projects"
-            aria-label="Back to all projects"
+            title={t('editor.backTitle')}
+            aria-label={t('editor.backAria')}
           >
             <Icon name="arrowLeft" size={19} />
-            <span className="back-label">Projects</span>
+            <span className="back-label">{t('editor.projects')}</span>
           </button>
           <div className="title-block">
             <TitleEditor name={project.name} onRename={handleRename} />
@@ -935,7 +982,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
             type="button"
             className="icon-btn topbar-search-mobile"
             onClick={() => setSearchOpen(true)}
-            aria-label="Search people in this tree"
+            aria-label={t('editor.searchPeople')}
           >
             <Icon name="search" size={20} />
           </button>
@@ -945,8 +992,8 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
             className="icon-btn"
             onClick={handleUndo}
             disabled={!store.canUndo}
-            aria-label="Undo"
-            title="Undo (Ctrl/⌘ Z)"
+            aria-label={t('editor.undo')}
+            title={t('editor.undoTitle')}
           >
             <Icon name="undo" size={20} />
           </button>
@@ -955,8 +1002,8 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
             className="icon-btn"
             onClick={handleRedo}
             disabled={!store.canRedo}
-            aria-label="Redo"
-            title="Redo (Ctrl/⌘ Shift Z)"
+            aria-label={t('editor.redo')}
+            title={t('editor.redoTitle')}
           >
             <Icon name="redo" size={20} />
           </button>
@@ -964,20 +1011,21 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
             type="button"
             className="icon-btn topbar-help"
             onClick={() => setModal({ kind: 'help' })}
-            aria-label="How Rootline works"
-            title="How it works & shortcuts (?)"
+            aria-label={t('editor.helpAria')}
+            title={t('editor.helpTitle')}
           >
             <Icon name="help" size={20} />
           </button>
+          <LanguageSwitch className="topbar-lang" />
           <button
             type="button"
             className="btn btn-primary topbar-export"
             onClick={() => setModal({ kind: 'export' })}
             disabled={layout.empty}
-            title={layout.empty ? 'Add someone before exporting' : 'Export as image, PDF or SVG'}
+            title={layout.empty ? t('editor.exportDisabledTitle') : t('editor.exportTitle')}
           >
             <Icon name="download" size={18} />
-            <span className="export-btn-label">Export</span>
+            <span className="export-btn-label">{t('editor.export')}</span>
           </button>
         </div>
       </header>
@@ -1003,39 +1051,43 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
             <div className="canvas-topbar">
               <button type="button" className="btn btn-dark add-person-btn" onClick={() => openAdd('standalone')}>
                 <Icon name="plus" size={18} />
-                <span>Add person</span>
+                <span>{t('editor.addPerson')}</span>
               </button>
-              <div className="canvas-stats" aria-label="Tree summary">
+              <div className="canvas-stats" aria-label={t('editor.treeSummary')}>
                 <span>
-                  <strong>{peopleCount}</strong> {peopleCount === 1 ? 'person' : 'people'}
+                  <strong>{peopleCount}</strong> {tp('editor.personWord', peopleCount)}
                 </span>
                 <i aria-hidden="true" />
                 <span>
-                  <strong>{generations}</strong> {generations === 1 ? 'generation' : 'generations'}
+                  <strong>{generations}</strong> {tp('editor.generationWord', generations)}
                 </span>
                 <i aria-hidden="true" className="stats-extra" />
                 <span className="stats-extra">
-                  <strong>{livingCount}</strong> living
+                  <strong>{livingCount}</strong> {t('editor.livingWord')}
                 </span>
                 <i aria-hidden="true" className="stats-extra" />
                 <span className="stats-extra">
-                  <strong>{deceasedCount}</strong> deceased
+                  <strong>{deceasedCount}</strong> {t('editor.deceasedWord')}
                 </span>
               </div>
               <label
                 className="layout-mode-picker"
-                title={activeLayoutMode?.description ?? 'Change how the tree is arranged'}
+                title={
+                  activeLayoutMode
+                    ? t(LAYOUT_DESC_KEYS[activeLayoutMode.id])
+                    : t('editor.layoutChangeHint')
+                }
               >
-                <span className="layout-mode-label">Layout</span>
+                <span className="layout-mode-label">{t('editor.layout')}</span>
                 <select
                   className="layout-mode-select"
-                  aria-label="Layout mode"
+                  aria-label={t('editor.layoutMode')}
                   value={layoutMode}
                   onChange={(event) => changeLayoutMode(event.target.value as LayoutMode)}
                 >
                   {LAYOUT_MODES.map((option) => (
                     <option key={option.id} value={option.id}>
-                      {option.label}
+                      {t(LAYOUT_LABEL_KEYS[option.id])}
                     </option>
                   ))}
                 </select>
@@ -1046,12 +1098,12 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
                   type="button"
                   className="canvas-show-all"
                   onClick={handleShowAllFamilies}
-                  title="Show every folded branch again"
-                  aria-label={`Show all folded branches (${hiddenCount} hidden) on this tree`}
+                  title={t('editor.showAllTitle')}
+                  aria-label={tp('editor.showAllAria', hiddenCount)}
                 >
                   <Icon name="eye" size={15} />
-                  <span>Show all</span>
-                  <span className="canvas-show-all-count">{hiddenCount} hidden</span>
+                  <span>{t('editor.showAll')}</span>
+                  <span className="canvas-show-all-count">{tp('editor.hiddenCount', hiddenCount)}</span>
                 </button>
               )}
             </div>
@@ -1059,20 +1111,20 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
             <div
               className="canvas-legend"
               style={{ right: isDesktop && selectedPerson ? PANEL_INSET : undefined }}
-              aria-label="Card colours"
+              aria-label={t('editor.cardColours')}
             >
               <span className="legend-item">
-                <span className="legend-dot legend-dot--living" /> Living
+                <span className="legend-dot legend-dot--living" /> {t('editor.legendLiving')}
               </span>
               <span className="legend-item">
-                <span className="legend-dot legend-dot--deceased" /> Deceased
+                <span className="legend-dot legend-dot--deceased" /> {t('editor.legendDeceased')}
               </span>
             </div>
 
             {isDesktop && !selectedPerson && !selectedLink && (
               <div className="canvas-hint" aria-hidden="true">
                 <Icon name="info" size={14} />
-                Right-click a card for actions · Drag to pan · Scroll to zoom
+                {t('editor.canvasHint')}
               </div>
             )}
 
@@ -1086,8 +1138,8 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
                 <button
                   type="button"
                   className="icon-btn link-chip-close"
-                  aria-label="Clear highlighted connection"
-                  title="Clear highlighted connection (Esc)"
+                  aria-label={t('editor.clearConnectionAria')}
+                  title={t('editor.clearConnectionTitle')}
                   onClick={() => setSelectedUnionId(null)}
                 >
                   <Icon name="x" size={15} />
@@ -1101,29 +1153,26 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
           <div className="canvas-empty">
             <div className="empty-card">
               <EmptyTreeArt />
-              <p className="eyebrow">YOUR FAMILY ARCHIVE</p>
-              <h2>Start with one person</h2>
-              <p className="empty-copy">
-                Every family tree begins with a single name. Add a parent, a grandparent or yourself — then right-click
-                any card (or use its ••• button) to add partners, children and parents around it.
-              </p>
+              <p className="eyebrow">{t('editor.emptyEyebrow')}</p>
+              <h2>{t('editor.emptyTitle')}</h2>
+              <p className="empty-copy">{t('editor.emptyCopy')}</p>
               <div className="empty-actions">
                 <button type="button" className="btn btn-primary btn-lg" onClick={() => openAdd('standalone')}>
-                  <Icon name="userPlus" size={19} /> Add the first person
+                  <Icon name="userPlus" size={19} /> {t('editor.addFirstPerson')}
                 </button>
                 <button type="button" className="btn btn-ghost btn-lg" onClick={() => setModal({ kind: 'help' })}>
-                  <Icon name="help" size={18} /> How it works
+                  <Icon name="help" size={18} /> {t('editor.howItWorks')}
                 </button>
               </div>
               <div className="empty-tips">
                 <span>
-                  <Icon name="check" size={14} /> Dates, places and photos can be added afterwards
+                  <Icon name="check" size={14} /> {t('editor.tipDates')}
                 </span>
                 <span>
-                  <Icon name="check" size={14} /> Everything saves automatically
+                  <Icon name="check" size={14} /> {t('editor.tipAutosave')}
                 </span>
                 <span>
-                  <Icon name="check" size={14} /> Export as PNG, PDF or SVG whenever you like
+                  <Icon name="check" size={14} /> {t('editor.tipExport')}
                 </span>
               </div>
             </div>
@@ -1170,7 +1219,8 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
                 kind: 'unlink-parents',
                 personId: selectedPerson.id,
                 name: displayName(selectedPerson),
-                parentNames: parents.map((parent) => displayName(parent)).join(' & ') || 'their parents',
+                parentNames:
+                  parents.map((parent) => displayName(parent)).join(' & ') || t('editor.theirParents'),
               });
             }}
             onDelete={() =>
@@ -1214,7 +1264,12 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
               if (event.target === event.currentTarget) setSearchOpen(false);
             }}
           >
-            <div className="search-overlay-panel" role="dialog" aria-modal="true" aria-label="Find someone in this tree">
+            <div
+              className="search-overlay-panel"
+              role="dialog"
+              aria-modal="true"
+              aria-label={t('editor.findSomeone')}
+            >
               <SearchBox
                 project={project}
                 autoFocus
@@ -1222,7 +1277,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
                 onClose={() => setSearchOpen(false)}
               />
               <button type="button" className="text-btn search-overlay-cancel" onClick={() => setSearchOpen(false)}>
-                Cancel
+                {t('common.cancel')}
               </button>
             </div>
           </div>
@@ -1284,6 +1339,7 @@ function readStoredLayoutMode(): LayoutMode {
 }
 
 export function EditorPage() {
+  const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [reloadKey, setReloadKey] = useState(0);
@@ -1306,7 +1362,7 @@ export function EditorPage() {
         else
           setState({
             status: 'error',
-            message: error instanceof Error ? error.message : 'The tree could not be loaded.',
+            message: error instanceof Error ? error.message : t('editor.loadFailed'),
           });
       });
     return () => {

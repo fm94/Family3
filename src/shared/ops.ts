@@ -1,6 +1,7 @@
 import type { FamilyProject, Person, PersonInput, PersonPatch, Union } from './types';
 import { SCHEMA_VERSION } from './types';
 import { applyPersonPatch, displayName, makePerson, newId } from './model';
+import { t, type MessageKey } from './i18n';
 
 export class ModelError extends Error {
   constructor(message: string) {
@@ -9,9 +10,9 @@ export class ModelError extends Error {
   }
 }
 
-function requirePerson(project: FamilyProject, personId: string, role = 'Person'): Person {
+function requirePerson(project: FamilyProject, personId: string, role: MessageKey = 'ops.rolePerson'): Person {
   const person = project.people.find((p) => p.id === personId);
-  if (!person) throw new ModelError(`${role} not found.`);
+  if (!person) throw new ModelError(t('ops.notFound', { role: t(role) }));
   return person;
 }
 
@@ -121,7 +122,7 @@ export function createEmptyProject(name: string, description = ''): FamilyProjec
   return {
     schemaVersion: SCHEMA_VERSION,
     id: newId('fam'),
-    name: name.trim().slice(0, 100) || 'Untitled family',
+    name: name.trim().slice(0, 100) || t('ops.untitledFamily'),
     description: description.slice(0, 600),
     people: [],
     unions: [],
@@ -168,13 +169,13 @@ export function linkPartner(
   existingPersonId: string,
 ): { project: FamilyProject; unionId: string } {
   const anchor = requirePerson(project, personId);
-  const other = requirePerson(project, existingPersonId, 'Person to link');
-  if (anchor.id === other.id) throw new ModelError('A person cannot be their own partner.');
+  const other = requirePerson(project, existingPersonId, 'ops.roleLink');
+  if (anchor.id === other.id) throw new ModelError(t('ops.selfPartner'));
   if (arePartners(project, anchor.id, other.id)) {
-    throw new ModelError(`${displayName(anchor)} and ${displayName(other)} are already partners.`);
+    throw new ModelError(t('ops.alreadyPartners', { a: displayName(anchor), b: displayName(other) }));
   }
   if (isAncestor(project, anchor.id, other.id) || isAncestor(project, other.id, anchor.id)) {
-    throw new ModelError('An ancestor and a descendant cannot be linked as partners.');
+    throw new ModelError(t('ops.ancestorPartners'));
   }
   const now = nowIso();
   const union = makeUnion([anchor.id, other.id], [], now);
@@ -197,12 +198,12 @@ function resolveChildUnion(
   otherParentId: string | null,
   now: string,
 ): ResolvedChildUnion {
-  const parent = requirePerson(project, parentId, 'Parent');
+  const parent = requirePerson(project, parentId, 'ops.roleParent');
   if (otherParentId) {
-    const other = requirePerson(project, otherParentId, 'Other parent');
-    if (other.id === parent.id) throw new ModelError('A child needs two different parents.');
+    const other = requirePerson(project, otherParentId, 'ops.roleOtherParent');
+    if (other.id === parent.id) throw new ModelError(t('ops.twoDifferentParents'));
     if (isAncestor(project, parent.id, other.id) || isAncestor(project, other.id, parent.id)) {
-      throw new ModelError('An ancestor and a descendant cannot be co-parents.');
+      throw new ModelError(t('ops.ancestorCoParents'));
     }
     const existing = project.unions.findIndex(
       (u) =>
@@ -233,8 +234,8 @@ export function addChildren(
   otherParentId: string | null,
   inputs: PersonInput[],
 ): { project: FamilyProject; personIds: string[]; unionId: string } {
-  if (inputs.length === 0) throw new ModelError('Add at least one child.');
-  requirePerson(project, parentId, 'Parent');
+  if (inputs.length === 0) throw new ModelError(t('ops.needChild'));
+  requirePerson(project, parentId, 'ops.roleParent');
   const now = nowIso();
   // Validate the parent couple / single-parent family before creating anyone.
   const resolved = resolveChildUnion(project, parentId, otherParentId, now);
@@ -268,19 +269,19 @@ export function linkChild(
   otherParentId: string | null,
   existingChildId: string,
 ): { project: FamilyProject; unionId: string } {
-  const parent = requirePerson(project, parentId, 'Parent');
-  const child = requirePerson(project, existingChildId, 'Person to link');
-  const other = otherParentId ? requirePerson(project, otherParentId, 'Other parent') : null;
-  if (other && other.id === parent.id) throw new ModelError('A child needs two different parents.');
-  if (child.id === parent.id || child.id === other?.id) throw new ModelError('A person cannot be their own parent.');
+  const parent = requirePerson(project, parentId, 'ops.roleParent');
+  const child = requirePerson(project, existingChildId, 'ops.roleLink');
+  const other = otherParentId ? requirePerson(project, otherParentId, 'ops.roleOtherParent') : null;
+  if (other && other.id === parent.id) throw new ModelError(t('ops.twoDifferentParents'));
+  if (child.id === parent.id || child.id === other?.id) throw new ModelError(t('ops.selfParent'));
   if (parentUnionOf(project, child.id)) {
-    throw new ModelError(`${displayName(child)} already has parents in this tree. Unlink them first to move them.`);
+    throw new ModelError(t('ops.alreadyHasParents', { name: displayName(child) }));
   }
   if (arePartners(project, child.id, parent.id) || (other && arePartners(project, child.id, other.id))) {
-    throw new ModelError('Someone cannot be both a partner and a child in the same family.');
+    throw new ModelError(t('ops.partnerAndChild'));
   }
   if (isAncestor(project, child.id, parent.id) || (other && isAncestor(project, child.id, other.id))) {
-    throw new ModelError('That link would create a loop in the family tree.');
+    throw new ModelError(t('ops.loop'));
   }
   const now = nowIso();
   const result = appendChild(project, parent.id, other?.id ?? null, child.id, now);
@@ -296,7 +297,7 @@ export function addParent(
   const child = requirePerson(project, childId);
   const existing = parentUnionOf(project, child.id);
   if (existing && existing.partners.length >= 2) {
-    throw new ModelError(`${displayName(child)} already has two parents.`);
+    throw new ModelError(t('ops.alreadyTwoParents', { name: displayName(child) }));
   }
   const now = nowIso();
   const parent = makePerson(input, now);
@@ -325,20 +326,20 @@ export function linkParent(
   existingParentId: string,
 ): { project: FamilyProject; unionId: string } {
   const child = requirePerson(project, childId);
-  const parent = requirePerson(project, existingParentId, 'Person to link');
-  if (parent.id === child.id) throw new ModelError('A person cannot be their own parent.');
+  const parent = requirePerson(project, existingParentId, 'ops.roleLink');
+  if (parent.id === child.id) throw new ModelError(t('ops.selfParent'));
   const existing = parentUnionOf(project, child.id);
-  if (existing && existing.partners.length >= 2) throw new ModelError(`${displayName(child)} already has two parents.`);
-  if (existing?.partners.includes(parent.id)) throw new ModelError(`${displayName(parent)} is already a parent of ${displayName(child)}.`);
+  if (existing && existing.partners.length >= 2) throw new ModelError(t('ops.alreadyTwoParents', { name: displayName(child) }));
+  if (existing?.partners.includes(parent.id)) throw new ModelError(t('ops.alreadyParentOf', { parent: displayName(parent), child: displayName(child) }));
   if (arePartners(project, child.id, parent.id)) {
-    throw new ModelError('Someone cannot be both a partner and a parent of the same person.');
+    throw new ModelError(t('ops.partnerAndParent'));
   }
   if (isAncestor(project, child.id, parent.id)) {
-    throw new ModelError('That link would create a loop in the family tree.');
+    throw new ModelError(t('ops.loop'));
   }
   for (const coParentId of existing?.partners ?? []) {
     if (isAncestor(project, coParentId, parent.id) || isAncestor(project, parent.id, coParentId)) {
-      throw new ModelError('An ancestor and a descendant cannot be co-parents.');
+      throw new ModelError(t('ops.ancestorCoParents'));
     }
   }
   const now = nowIso();
@@ -361,7 +362,7 @@ export function updatePerson(project: FamilyProject, personId: string, patch: Pe
 }
 
 export function renameProject(project: FamilyProject, name: string): FamilyProject {
-  const clean = name.trim().slice(0, 100) || 'Untitled family';
+  const clean = name.trim().slice(0, 100) || t('ops.untitledFamily');
   return { ...project, name: clean, updatedAt: nowIso() };
 }
 
@@ -395,8 +396,8 @@ export interface UnlinkPartnerResult {
 /** Remove a partner from a union while keeping the person in the tree. */
 export function unlinkPartner(project: FamilyProject, unionId: string, partnerId: string): UnlinkPartnerResult {
   const union = project.unions.find((u) => u.id === unionId);
-  if (!union) throw new ModelError('Relationship not found.');
-  if (!union.partners.includes(partnerId)) throw new ModelError('That person is not part of this partnership.');
+  if (!union) throw new ModelError(t('ops.relationshipNotFound'));
+  if (!union.partners.includes(partnerId)) throw new ModelError(t('ops.notPartOfPartnership'));
   const now = nowIso();
   const partners = union.partners.filter((id) => id !== partnerId);
   const children = union.children;
@@ -420,7 +421,7 @@ export interface UnlinkChildResult {
 /** Detach a child from their parent union (and therefore from both parents). */
 export function unlinkChild(project: FamilyProject, childId: string): UnlinkChildResult {
   const union = parentUnionOf(project, childId);
-  if (!union) throw new ModelError('This person has no parents linked.');
+  if (!union) throw new ModelError(t('ops.noParentsLinked'));
   requirePerson(project, childId);
   const parentNames = union.partners
     .map((id) => project.people.find((p) => p.id === id))

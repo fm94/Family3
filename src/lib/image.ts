@@ -1,4 +1,5 @@
 import { MAX_PHOTO_CHARS } from '../shared/types';
+import { t } from '../shared/i18n';
 
 const MAX_SOURCE_BYTES = 25 * 1024 * 1024;
 const PHOTO_SIZE = 256;
@@ -24,17 +25,17 @@ async function loadSource(file: File): Promise<CanvasImageSource & { width: numb
     return image;
   } catch {
     URL.revokeObjectURL(url);
-    throw new Error('Could not read that image. Try a JPG, PNG or WebP photo.');
+    throw new Error(t('client.imageReadError'));
   }
 }
 
 /** Resize + centre-crop a portrait in the browser, returning a compact JPEG data URL. */
 export async function resizePhotoFile(file: File): Promise<string> {
   if (!file.type.startsWith('image/')) {
-    throw new Error('Please choose an image file (JPG, PNG or WebP).');
+    throw new Error(t('client.imageChoose'));
   }
   if (file.size > MAX_SOURCE_BYTES) {
-    throw new Error('That photo is larger than 25 MB. Please choose a smaller one.');
+    throw new Error(t('client.imageTooBig'));
   }
   let source: CanvasImageSource & { width: number; height: number };
   let revoke: string | null = null;
@@ -57,14 +58,14 @@ export async function resizePhotoFile(file: File): Promise<string> {
         source = image;
       } catch {
         URL.revokeObjectURL(url);
-        throw new Error('Could not read that image. Try a JPG, PNG or WebP photo.');
+        throw new Error(t('client.imageReadError'));
       }
     }
   } else {
     try {
       source = await loadSource(file);
     } catch {
-      throw new Error('Could not read that image. Try a JPG, PNG or WebP photo.');
+      throw new Error(t('client.imageReadError'));
     }
   }
 
@@ -78,7 +79,7 @@ export async function resizePhotoFile(file: File): Promise<string> {
     canvas.width = PHOTO_SIZE;
     canvas.height = PHOTO_SIZE;
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Your browser could not process the photo.');
+    if (!ctx) throw new Error(t('client.imageProcessFailed'));
     ctx.fillStyle = '#F4EFE6';
     ctx.fillRect(0, 0, PHOTO_SIZE, PHOTO_SIZE);
     ctx.imageSmoothingEnabled = true;
@@ -88,7 +89,7 @@ export async function resizePhotoFile(file: File): Promise<string> {
     canvas.width = 1;
     canvas.height = 1;
     if (!dataUrl.startsWith('data:image/jpeg') || dataUrl.length > MAX_PHOTO_CHARS) {
-      throw new Error('That photo could not be prepared. Try a smaller image.');
+      throw new Error(t('client.imagePrepareFailed'));
     }
     return dataUrl;
   } finally {

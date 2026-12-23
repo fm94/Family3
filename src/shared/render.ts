@@ -1,5 +1,6 @@
 import type { FamilyProject, Gender, Person } from './types';
 import { GENDER_LABELS } from './types';
+import { t, tp } from './i18n';
 import {
   CARD_H,
   CARD_W,
@@ -201,7 +202,7 @@ function renderCard(person: Person, layoutPerson: LayoutPerson, options: CardOpt
   const genderColor = GENDER_COLOR[person.gender];
   const givenRaw = person.givenName.trim();
   const familyRaw = person.familyName.trim();
-  const primaryRaw = givenRaw || familyRaw || 'Unnamed';
+  const primaryRaw = givenRaw || familyRaw || t('model.unnamed');
   const secondaryRaw = givenRaw && familyRaw && givenRaw !== familyRaw ? familyRaw.toUpperCase() : '';
 
   const primary = escapeXml(truncateToWidth(primaryRaw, options.maxTextWidth, 18, -0.15, 'serif'));
@@ -360,21 +361,17 @@ export interface ExportSvgResult {
   treeOffsetY: number;
 }
 
-function plural(count: number, singular: string, pluralWord: string): string {
-  return `${count} ${count === 1 ? singular : pluralWord}`;
-}
-
 function renderLegend(W: number): { markup: string; width: number } {
   const right = W - 64;
   const row1Y = 57;
   const row2Y = 84;
   const statusEntries = [
-    { label: 'Living', color: STATUS.living.main },
-    { label: 'Deceased', color: STATUS.deceased.main },
+    { label: t('render.legendLiving'), color: STATUS.living.main },
+    { label: t('render.legendDeceased'), color: STATUS.deceased.main },
   ];
   const genderEntries: Array<{ label: string; gender: Gender }> = [
-    { label: 'Female', gender: 'female' },
-    { label: 'Male', gender: 'male' },
+    { label: t('render.legendFemale'), gender: 'female' },
+    { label: t('render.legendMale'), gender: 'male' },
   ];
   const measure = (label: string) => estimateTextWidth(label, 11.5, 0, 'sans');
   const row1Width =
@@ -424,7 +421,12 @@ export function renderExportSvg(
   const living = project.people.filter((p) => !p.deceased).length;
   const deceased = project.people.length - living;
   const generations = Math.max(1, layout.maxLevel + 1);
-  const subtitle = `${plural(project.people.length, 'person', 'people')} · ${plural(generations, 'generation', 'generations')} · ${living} living · ${deceased} deceased`;
+  const subtitle = t('render.subtitle', {
+    people: tp('render.people', project.people.length),
+    generations: tp('render.generations', generations),
+    living: tp('render.living', living),
+    deceased: tp('render.deceased', deceased),
+  });
 
   const extraDefs = `
   <linearGradient id="${prefix}-paper" x1="0" y1="0" x2="0.35" y2="1">
@@ -443,7 +445,7 @@ export function renderExportSvg(
     const legend = renderLegend(width);
     const titleX = 126;
     const titleMaxWidth = Math.max(180, width - titleX - 64 - legend.width - 36);
-    const title = escapeXml(truncateToWidth(project.name.trim() || 'Untitled family', titleMaxWidth, 38, -0.45, 'serif'));
+    const title = escapeXml(truncateToWidth(project.name.trim() || t('model.untitledFamily'), titleMaxWidth, 38, -0.45, 'serif'));
 
     chrome = `
   <rect x="0" y="0" width="${width}" height="${height}" fill="url(#${prefix}-paper)"/>
@@ -456,14 +458,14 @@ export function renderExportSvg(
     <circle cx="80" cy="68.5" r="3.1" fill="#F5EFE4"/>
     <circle cx="96" cy="68.5" r="3.1" fill="#F5EFE4"/>
   </g>
-  <text class="rl-eyebrow" x="${titleX}" y="47">FAMILY TREE · ROOTLINE</text>
+  <text class="rl-eyebrow" x="${titleX}" y="47">${escapeXml(t('render.eyebrow'))}</text>
   <text class="rl-title" x="${titleX}" y="83" font-size="38" fill="#1D2B26">${title}</text>
   <text class="rl-subtitle" x="${titleX}" y="108">${escapeXml(subtitle)}</text>
   ${legend.markup}
   <line x1="64" y1="128" x2="${width - 64}" y2="128" stroke="#DED4C4" stroke-width="1"/>
   <line x1="64" y1="${height - 45}" x2="${width - 64}" y2="${height - 45}" stroke="#DED4C4" stroke-width="1"/>
-  <text class="rl-footer" x="64" y="${height - 20}">Drawn with Rootline</text>
-  <text class="rl-footer" x="${width - 64}" y="${height - 20}" text-anchor="end">Exported ${escapeXml(formatLongDate(exportedAt))}</text>`;
+  <text class="rl-footer" x="64" y="${height - 20}">${escapeXml(t('render.footerDrawn'))}</text>
+  <text class="rl-footer" x="${width - 64}" y="${height - 20}" text-anchor="end">${escapeXml(t('client.exportedOn', { date: formatLongDate(exportedAt) }))}</text>`;
   } else {
     chrome = `
   <rect x="0" y="0" width="${width}" height="${height}" fill="url(#${prefix}-paper)"/>

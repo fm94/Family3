@@ -1,0 +1,22 @@
+const dates = {
+  'dates.justNow': 'just now',
+  'dates.minutesAgo': '{count} min ago',
+  'dates.hoursAgo': '{count} h ago',
+  'dates.yesterday': 'yesterday',
+  'dates.daysAgo': '{count} days ago',
+  'dates.bornInMale': 'Born {date}',
+  'dates.bornInFemale': 'Born {date}',
+  'dates.bornOnMale': 'Born {date}',
+  'dates.bornOnFemale': 'Born {date}',
+  'dates.diedOnMale': 'Died {date}',
+  'dates.diedOnFemale': 'Died {date}',
+  'dates.livingMale': 'Living',
+  'dates.livingFemale': 'Living',
+  'dates.deceasedMale': 'Deceased',
+  'dates.deceasedFemale': 'Deceased',
+  'dates.bornShort': 'b. {year}',
+  'dates.bornShortDeceased': 'b. {year} †',
+  'dates.diedShort': '† {year}',
+  'dates.yearsRange': '{birth} – {death}',
+} as const;
+export default dates;

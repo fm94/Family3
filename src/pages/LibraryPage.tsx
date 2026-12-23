@@ -17,7 +17,9 @@ import { Icon, type IconName } from '../components/Icon';
 import { MiniPreview, previewFromProject } from '../components/MiniPreview';
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { LanguageSwitch } from '../components/LanguageSwitch';
 import { Toast, useToast } from '../components/Toast';
+import { useI18n } from '../lib/locale';
 
 /* ───────────────────────────── name dialog ─────────────────────────────────── */
 
@@ -29,6 +31,7 @@ interface NameDialogProps {
 }
 
 function NameDialog({ mode, initialName = '', onClose, onSubmit }: NameDialogProps) {
+  const { t } = useI18n();
   const [name, setName] = useState(initialName);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +44,7 @@ function NameDialog({ mode, initialName = '', onClose, onSubmit }: NameDialogPro
     if (busy) return;
     const clean = name.trim();
     if (!clean) {
-      setError('Please enter a name for your family tree.');
+      setError(t('library.nameRequired'));
       inputRef.current?.focus();
       return;
     }
@@ -50,19 +53,19 @@ function NameDialog({ mode, initialName = '', onClose, onSubmit }: NameDialogPro
     try {
       await onSubmit(clean);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+      setError(err instanceof Error ? err.message : t('library.genericError'));
       setBusy(false);
     }
   };
 
   return (
     <Modal
-      title={isCreate ? 'Name your family tree' : 'Rename family tree'}
-      eyebrow={isCreate ? 'NEW FAMILY TREE' : 'RENAME'}
+      title={isCreate ? t('library.createDialogTitle') : t('library.renameDialogTitle')}
+      eyebrow={isCreate ? t('library.createDialogEyebrow') : t('library.renameDialogEyebrow')}
       subtitle={
         isCreate
-          ? 'Usually a family surname. You can change it at any time, and it appears on exports.'
-          : 'The new name appears on the library card and on exported posters.'
+          ? t('library.createDialogSubtitle')
+          : t('library.renameDialogSubtitle')
       }
       onClose={busy ? () => undefined : onClose}
       size="sm"
@@ -70,7 +73,7 @@ function NameDialog({ mode, initialName = '', onClose, onSubmit }: NameDialogPro
     >
       <form onSubmit={submit} noValidate>
         <label className="field">
-          <span className="field-label">Family tree name</span>
+          <span className="field-label">{t('library.nameLabel')}</span>
           <input
             ref={inputRef}
             className="input input--lg"
@@ -79,7 +82,7 @@ function NameDialog({ mode, initialName = '', onClose, onSubmit }: NameDialogPro
               setName(event.target.value);
               if (error) setError(null);
             }}
-            placeholder="e.g. The Rossi Family"
+            placeholder={t('library.namePlaceholder')}
             maxLength={100}
             autoComplete="off"
             data-autofocus="true"
@@ -87,7 +90,7 @@ function NameDialog({ mode, initialName = '', onClose, onSubmit }: NameDialogPro
           />
         </label>
         <p className="field-hint">
-          {isCreate ? 'You can add a description and people right after.' : `${name.trim().length}/100 characters`}
+          {isCreate ? t('library.createNameHint') : t('library.nameCounter', { count: name.trim().length })}
         </p>
         {error && (
           <p className="form-error" role="alert">
@@ -96,11 +99,11 @@ function NameDialog({ mode, initialName = '', onClose, onSubmit }: NameDialogPro
         )}
         <div className="modal-actions">
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>
-            Cancel
+            {t('common.cancel')}
           </button>
           <button type="submit" className="btn btn-primary" disabled={busy}>
             {busy ? <span className="spinner spinner--sm" aria-hidden="true" /> : isCreate ? <Icon name="plus" size={18} /> : <Icon name="check" size={18} />}
-            {isCreate ? 'Create & start' : 'Save name'}
+            {isCreate ? t('library.createSubmit') : t('library.saveName')}
           </button>
         </div>
       </form>
@@ -131,6 +134,7 @@ function ProjectMenu({
   onExportBackup,
   onDelete,
 }: ProjectMenuProps) {
+  const { t } = useI18n();
   const menuRef = useRef<HTMLDivElement>(null);
   const WIDTH = 248;
   const HEIGHT = 268;
@@ -173,11 +177,11 @@ function ProjectMenu({
   }, [onClose]);
 
   const items: Array<{ label: string; icon: IconName; action: () => void; danger?: boolean }> = [
-    { label: 'Open family tree', icon: 'arrowLeft', action: onOpen },
-    { label: 'Rename', icon: 'pencil', action: onRename },
-    { label: 'Duplicate', icon: 'copy', action: onDuplicate },
-    { label: 'Export backup (.json)', icon: 'download', action: onExportBackup },
-    { label: 'Delete tree…', icon: 'trash', action: onDelete, danger: true },
+    { label: t('library.menuOpen'), icon: 'arrowLeft', action: onOpen },
+    { label: t('library.menuRename'), icon: 'pencil', action: onRename },
+    { label: t('library.menuDuplicate'), icon: 'copy', action: onDuplicate },
+    { label: t('library.menuExportBackup'), icon: 'download', action: onExportBackup },
+    { label: t('library.menuDelete'), icon: 'trash', action: onDelete, danger: true },
   ];
 
   return (
@@ -186,11 +190,11 @@ function ProjectMenu({
         ref={menuRef}
         className="project-menu"
         role="menu"
-        aria-label={`Actions for ${summary.name}`}
+        aria-label={t('library.actionsFor', { name: summary.name })}
         style={{ left: position.left, top: position.top, width: WIDTH }}
       >
         <div className="project-menu-head">
-          <span className="project-menu-kicker">FAMILY TREE</span>
+          <span className="project-menu-kicker">{t('library.familyTreeKicker')}</span>
           <strong>{summary.name}</strong>
         </div>
         <div className="menu-list">
@@ -220,6 +224,7 @@ function ProjectMenu({
 /* ───────────────────────────── library page ────────────────────────────────── */
 
 export function LibraryPage() {
+  const { t, tp } = useI18n();
   const navigate = useNavigate();
   const { toast, show: showToast, dismiss: dismissToast } = useToast();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -244,7 +249,7 @@ export function LibraryPage() {
       setProjects(list);
       setLoadError(null);
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'The library could not be loaded.');
+      setLoadError(error instanceof Error ? error.message : t('library.loadFailed'));
     } finally {
       setLoading(false);
     }
@@ -276,7 +281,7 @@ export function LibraryPage() {
       ),
     );
     setNameDialog(null);
-    showToast(`Renamed to “${updated.name}”.`, { tone: 'success' });
+    showToast(t('library.renamedToast', { name: updated.name }), { tone: 'success' });
   };
 
   const handleDemo = async () => {
@@ -286,7 +291,7 @@ export function LibraryPage() {
       const project = await api.createProject({ template: 'demo' });
       navigate(`/project/${project.id}`);
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'The demo family could not be created.', { tone: 'error' });
+      showToast(error instanceof Error ? error.message : t('library.demoFailed'), { tone: 'error' });
       setDemoBusy(false);
     }
   };
@@ -295,9 +300,9 @@ export function LibraryPage() {
     try {
       const copy = await api.duplicateProject(summary.id);
       await loadProjects();
-      showToast(`Duplicated as “${copy.name}”.`, { tone: 'success' });
+      showToast(t('library.duplicatedToast', { name: copy.name }), { tone: 'success' });
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'The tree could not be duplicated.', { tone: 'error' });
+      showToast(error instanceof Error ? error.message : t('library.duplicateFailed'), { tone: 'error' });
     }
   };
 
@@ -306,16 +311,16 @@ export function LibraryPage() {
       const full = await api.getProject(summary.id);
       const blob = new Blob([`${JSON.stringify(full, null, 2)}\n`], { type: 'application/json' });
       downloadBlob(blob, `${sanitizeFilename(summary.name)}.rootline.json`);
-      showToast('Backup downloaded — keep it somewhere safe.', { tone: 'success' });
+      showToast(t('library.backupDownloaded'), { tone: 'success' });
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'The backup could not be downloaded.', { tone: 'error' });
+      showToast(error instanceof Error ? error.message : t('library.backupDownloadFailed'), { tone: 'error' });
     }
   };
 
   const handleImportFile = async (file: File | undefined) => {
     if (!file || importing) return;
     if (file.size > 30 * 1024 * 1024) {
-      showToast('That backup is larger than 30 MB. Export a fresh backup from the latest Rootline version.', { tone: 'error' });
+      showToast(t('library.backupTooLarge'), { tone: 'error' });
       return;
     }
     setImporting(true);
@@ -325,13 +330,13 @@ export function LibraryPage() {
       try {
         parsed = JSON.parse(text);
       } catch {
-        throw new Error('That file is not valid JSON. Choose a .rootline.json backup exported from Rootline.');
+        throw new Error(t('library.invalidJson'));
       }
       const project = await api.importProject(parsed);
       navigate(`/project/${project.id}`);
     } catch (error) {
       showToast(
-        error instanceof Error ? error.message : 'The backup could not be imported.',
+        error instanceof Error ? error.message : t('library.importFailed'),
         { tone: 'error' },
       );
       setImporting(false);
@@ -347,9 +352,9 @@ export function LibraryPage() {
       await api.deleteProject(target.id);
       setProjects((list) => list.filter((summary) => summary.id !== target.id));
       setDeleting(null);
-      showToast(`“${target.name}” was deleted.`, { tone: 'default' });
+      showToast(t('library.deletedToast', { name: target.name }), { tone: 'default' });
     } catch (error) {
-      setDeleteError(error instanceof Error ? error.message : 'The tree could not be deleted.');
+      setDeleteError(error instanceof Error ? error.message : t('library.deleteFailed'));
     } finally {
       setDeleteBusy(false);
     }
@@ -361,12 +366,13 @@ export function LibraryPage() {
   return (
     <div className="library-page">
       <header className="library-nav">
-        <Link to="/" className="brand-link" aria-label="Rootline home">
+        <Link to="/" className="brand-link" aria-label={t('library.homeLabel')}>
           <BrandMark size={38} withWordmark />
         </Link>
         <div className="library-nav-right">
+          <LanguageSwitch />
           <span className="privacy-pill">
-            <Icon name="cloudCheck" size={16} /> Self-hosted · private
+            <Icon name="cloudCheck" size={16} /> {t('library.privacyPill')}
           </span>
           <button
             type="button"
@@ -375,7 +381,7 @@ export function LibraryPage() {
             disabled={importing}
           >
             {importing ? <span className="spinner spinner--sm" aria-hidden="true" /> : <Icon name="upload" size={16} />}
-            {importing ? 'Importing…' : 'Import backup'}
+            {importing ? t('library.importing') : t('library.importBackup')}
           </button>
         </div>
       </header>
@@ -384,15 +390,16 @@ export function LibraryPage() {
         {(loading || hasProjects || Boolean(loadError)) && (
           <section className="library-welcome">
             <div className="library-welcome-copy">
-              <p className="eyebrow">YOUR FAMILY ARCHIVE</p>
+              <p className="eyebrow">{t('library.welcomeEyebrow')}</p>
               <h1 id="library-heading">
-                {loading ? 'Opening your archive…' : hasProjects ? 'The family archives.' : 'Your trees live here.'}
+                {loading ? t('library.openingArchive') : hasProjects ? t('library.archivesTitle') : t('library.emptyTitle')}
               </h1>
               {!loading && hasProjects && (
                 <p className="library-welcome-sub">
-                  {projects.length} {projects.length === 1 ? 'family tree' : 'family trees'} · {totalPeople}{' '}
-                  {totalPeople === 1 ? 'person' : 'people'} preserved on this server — everything saves automatically
-                  as you edit.
+                  {t('library.welcomeSummary', {
+                    trees: tp('library.treeCount', projects.length),
+                    people: tp('library.peopleCount', totalPeople),
+                  })}
                 </p>
               )}
             </div>
@@ -403,7 +410,7 @@ export function LibraryPage() {
                   className="btn btn-primary btn-lg"
                   onClick={() => setNameDialog({ mode: 'create' })}
                 >
-                  <Icon name="plus" size={19} /> New family tree
+                  <Icon name="plus" size={19} /> {t('library.newTree')}
                 </button>
                 <button
                   type="button"
@@ -412,7 +419,7 @@ export function LibraryPage() {
                   disabled={demoBusy}
                 >
                   {demoBusy ? <span className="spinner spinner--sm" aria-hidden="true" /> : <Icon name="sparkles" size={18} />}
-                  {demoBusy ? 'Building demo…' : 'Demo family'}
+                  {demoBusy ? t('library.buildingDemo') : t('library.demoFamily')}
                 </button>
               </div>
             )}
@@ -422,21 +429,20 @@ export function LibraryPage() {
         {!loading && !hasProjects && !loadError && (
           <section className="hero">
             <div className="hero-copy">
-              <p className="eyebrow">FAMILY ARCHIVE</p>
+              <p className="eyebrow">{t('library.heroEyebrow')}</p>
               <h1>
-                Every family has a story. <em>Draw yours.</em>
+                {t('library.heroTitleLead')} <em>{t('library.heroTitleEm')}</em>
               </h1>
               <p className="hero-sub">
-                Rootline turns names, dates and half-remembered stories into a clear, beautiful family tree — saved on
-                your own server and ready to export as print-quality art.
+                {t('library.heroSub')}
               </p>
               <div className="hero-actions">
                 <button type="button" className="btn btn-primary btn-lg" onClick={() => setNameDialog({ mode: 'create' })}>
-                  <Icon name="plus" size={19} /> New family tree
+                  <Icon name="plus" size={19} /> {t('library.newTree')}
                 </button>
                 <button type="button" className="btn btn-soft btn-lg" onClick={() => void handleDemo()} disabled={demoBusy}>
                   {demoBusy ? <span className="spinner spinner--sm" aria-hidden="true" /> : <Icon name="sparkles" size={18} />}
-                  {demoBusy ? 'Building demo…' : 'Explore demo family'}
+                  {demoBusy ? t('library.buildingDemo') : t('library.exploreDemo')}
                 </button>
                 <button
                   type="button"
@@ -444,7 +450,7 @@ export function LibraryPage() {
                   onClick={() => fileInputRef.current?.click()}
                   disabled={importing}
                 >
-                  <Icon name="upload" size={15} /> Import .json backup
+                  <Icon name="upload" size={15} /> {t('library.importJsonBackup')}
                 </button>
               </div>
             </div>
@@ -452,19 +458,19 @@ export function LibraryPage() {
             <div className="hero-art" aria-hidden="true">
               <div className="hero-board">
                 <div className="hero-board-head">
-                  <span className="hero-board-kicker">SAMPLE ARCHIVE</span>
+                  <span className="hero-board-kicker">{t('library.sampleArchive')}</span>
                   <strong>The Marchetti–Novák Family</strong>
-                  <span className="hero-board-meta">{demoCount} people · 4 generations · 5 remembered</span>
+                  <span className="hero-board-meta">{t('library.heroBoardMeta', { count: demoCount })}</span>
                 </div>
                 <div className="hero-board-canvas">
                   <MiniPreview preview={demoPreview} />
                 </div>
                 <div className="hero-board-foot">
                   <span className="tag tag--living">
-                    <i /> Living
+                    <i /> {t('library.tagLiving')}
                   </span>
                   <span className="tag tag--deceased">
-                    <i /> Deceased
+                    <i /> {t('library.tagDeceased')}
                   </span>
                   <span className="tag">PNG · PDF · SVG</span>
                 </div>
@@ -472,9 +478,9 @@ export function LibraryPage() {
               <div className="hero-stamp">
                 <BrandMark size={38} />
                 <span>
-                  Saved on
+                  {t('library.stampLine1')}
                   <br />
-                  your server
+                  {t('library.stampLine2')}
                 </span>
               </div>
             </div>
@@ -483,19 +489,19 @@ export function LibraryPage() {
 
         <section
           className={hasProjects || loading ? 'library-section library-section--grid' : 'library-section'}
-          aria-label="Family archives"
+          aria-label={t('library.archivesSectionLabel')}
         >
           {!hasProjects && !loading && !loadError && (
             <div className="section-head">
               <div>
-                <p className="eyebrow">YOUR TREES</p>
-                <h2>Your first tree starts here</h2>
+                <p className="eyebrow">{t('library.yourTreesEyebrow')}</p>
+                <h2>{t('library.firstTreeTitle')}</h2>
               </div>
             </div>
           )}
 
           {loading ? (
-            <div className="project-grid" aria-label="Loading family trees" aria-busy="true">
+            <div className="project-grid" aria-label={t('library.loadingTrees')} aria-busy="true">
               {[0, 1, 2].map((index) => (
                 <div className="project-card project-card--skeleton" key={index}>
                   <div className="skeleton-cover shimmer" />
@@ -513,11 +519,11 @@ export function LibraryPage() {
                 <Icon name="alert" size={24} />
               </span>
               <div>
-                <h3>The library couldn’t be loaded</h3>
+                <h3>{t('library.loadErrorTitle')}</h3>
                 <p>{loadError}</p>
               </div>
               <button type="button" className="btn btn-primary" onClick={() => void loadProjects(true)}>
-                <Icon name="refresh" size={17} /> Try again
+                <Icon name="refresh" size={17} /> {t('common.retry')}
               </button>
             </div>
           ) : hasProjects ? (
@@ -526,7 +532,7 @@ export function LibraryPage() {
                 <div className="library-banner" role="alert">
                   <Icon name="alert" size={16} /> {loadError}
                   <button type="button" className="text-btn" onClick={() => void loadProjects()}>
-                    Retry
+                    {t('library.retry')}
                   </button>
                 </div>
               )}
@@ -536,11 +542,11 @@ export function LibraryPage() {
                     <Link
                       to={`/project/${project.id}`}
                       className="project-cover"
-                      aria-label={`Open ${project.name}`}
+                      aria-label={t('library.openProject', { name: project.name })}
                     >
                       <MiniPreview preview={project.preview} />
                       <span className="project-cover-cta">
-                        Open tree <Icon name="chevronRight" size={15} />
+                        {t('library.openTree')} <Icon name="chevronRight" size={15} />
                       </span>
                     </Link>
                     <div className="project-body">
@@ -551,7 +557,7 @@ export function LibraryPage() {
                         <button
                           type="button"
                           className="icon-btn project-more"
-                          aria-label={`Actions for ${project.name}`}
+                          aria-label={t('library.actionsFor', { name: project.name })}
                           onClick={(event) => {
                             const rect = event.currentTarget.getBoundingClientRect();
                             setMenuFor({ project, x: rect.right, y: rect.bottom + 6 });
@@ -561,19 +567,20 @@ export function LibraryPage() {
                         </button>
                       </div>
                       <p className={`project-desc ${project.description ? '' : 'project-desc--empty'}`}>
-                        {project.description || 'No description yet.'}
+                        {project.description || t('library.noDescription')}
                       </p>
                       <div className="project-meta">
-                        <span title="People in this tree">
-                          <Icon name="user" size={14} /> {project.peopleCount}{' '}
-                          {project.peopleCount === 1 ? 'person' : 'people'}
+                        <span title={t('library.peopleInTreeTitle')}>
+                          <Icon name="user" size={14} /> {tp('library.peopleCount', project.peopleCount)}
                         </span>
-                        <span title="Generations">
-                          <Icon name="sprout" size={14} /> {project.generations}{' '}
-                          {project.generations === 1 ? 'generation' : 'generations'}
+                        <span title={t('library.generationsTitle')}>
+                          <Icon name="sprout" size={14} /> {tp('library.generationCount', project.generations)}
                         </span>
-                        <span className="project-edited" title={`Last edited ${new Date(project.updatedAt).toLocaleString()}`}>
-                          {project.peopleCount === 0 ? 'New · ' : ''}edited {formatRelative(project.updatedAt)}
+                        <span
+                          className="project-edited"
+                          title={t('library.lastEditedTitle', { date: new Date(project.updatedAt).toLocaleString() })}
+                        >
+                          {project.peopleCount === 0 ? t('library.newPrefix') : ''}{t('library.editedAgo', { relative: formatRelative(project.updatedAt) })}
                         </span>
                       </div>
                     </div>
@@ -587,30 +594,30 @@ export function LibraryPage() {
                 <div className="step-card">
                   <span className="step-number">01</span>
                   <div>
-                    <h3>Add your people</h3>
-                    <p>Start with yourself or the oldest ancestor you know. A name is enough — dates, places, photos and stories can follow later.</p>
+                    <h3>{t('library.step1Title')}</h3>
+                    <p>{t('library.step1Body')}</p>
                   </div>
                 </div>
                 <div className="step-card">
                   <span className="step-number">02</span>
                   <div>
-                    <h3>Connect the branches</h3>
-                    <p>Right-click any card — or tap its ••• button — to add a partner, child or parent. Already have them in the tree? Link them instead.</p>
+                    <h3>{t('library.step2Title')}</h3>
+                    <p>{t('library.step2Body')}</p>
                   </div>
                 </div>
                 <div className="step-card">
                   <span className="step-number">03</span>
                   <div>
-                    <h3>Save &amp; share the story</h3>
-                    <p>Every change saves automatically on your server. When you are ready, export a high-resolution PNG, a poster PDF or an SVG.</p>
+                    <h3>{t('library.step3Title')}</h3>
+                    <p>{t('library.step3Body')}</p>
                   </div>
                 </div>
               </div>
               <div className="library-empty-cta">
                 <button type="button" className="btn btn-primary" onClick={() => setNameDialog({ mode: 'create' })}>
-                  <Icon name="plus" size={18} /> Start your first tree
+                  <Icon name="plus" size={18} /> {t('library.startFirstTree')}
                 </button>
-                <span>or explore the demo family above — it is fully editable.</span>
+                <span>{t('library.emptyDemoHint')}</span>
               </div>
             </div>
           )}
@@ -619,7 +626,7 @@ export function LibraryPage() {
 
       <footer className="library-footer">
         <BrandMark size={22} />
-        <span>Rootline — family trees, drawn with care. Every tree is stored privately on this server.</span>
+        <span>{t('library.footer')}</span>
       </footer>
 
       <input
@@ -663,18 +670,14 @@ export function LibraryPage() {
 
       {deleting && (
         <ConfirmDialog
-          title={`Delete “${deleting.name}”?`}
+          title={t('library.deleteTitle', { name: deleting.name })}
           message={
             <>
-              <p>
-                This permanently deletes the family tree and its {deleting.peopleCount}{' '}
-                {deleting.peopleCount === 1 ? 'person' : 'people'} from this server. Any PNG, PDF or backup files you
-                already downloaded are not affected.
-              </p>
-              <p className="confirm-note">This cannot be undone.</p>
+              <p>{t('library.deleteBody', { people: tp('library.peopleCount', deleting.peopleCount) })}</p>
+              <p className="confirm-note">{t('library.irreversible')}</p>
             </>
           }
-          confirmLabel="Delete family tree"
+          confirmLabel={t('library.deleteConfirm')}
           danger
           busy={deleteBusy}
           error={deleteError}

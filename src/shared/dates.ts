@@ -1,18 +1,45 @@
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const MONTHS_LONG = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
+import { getLocale, t, type Locale, type MessageKey } from './i18n';
+import type { Gender } from './types';
+
+const MONTHS_SHORT: Record<Locale, string[]> = {
+  en: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+  fr: ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'],
+};
+const MONTHS_LONG: Record<Locale, string[]> = {
+  en: [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ],
+  fr: [
+    'janvier',
+    'février',
+    'mars',
+    'avril',
+    'mai',
+    'juin',
+    'juillet',
+    'août',
+    'septembre',
+    'octobre',
+    'novembre',
+    'décembre',
+  ],
+};
+
+/** Type-guard helper: pick the grammatically gendered variant of a date phrase. */
+function byGender(gender: Gender | undefined, male: MessageKey, female: MessageKey): MessageKey {
+  return gender === 'female' ? female : male;
+}
 
 export interface ParsedDate {
   year: number;
@@ -58,36 +85,52 @@ export function formatDate(value: string): string {
   if (!raw) return '';
   const parsed = parseDateParts(raw);
   if (!parsed) return raw;
+  const months = MONTHS_SHORT[getLocale()];
   const { year, month, day } = parsed;
-  if (month && day) return `${day} ${MONTHS[month - 1]} ${year}`;
-  if (month) return `${MONTHS[month - 1]} ${year}`;
+  if (month && day) return `${day} ${months[month - 1]} ${year}`;
+  if (month) return `${months[month - 1]} ${year}`;
   return String(year);
 }
 
 /** Compact lifespan for diagram cards (fits the narrow meta line). */
-export function cardLifespan(person: { deceased: boolean; birthDate: string; deathDate: string }): string {
+export function cardLifespan(person: {
+  deceased: boolean;
+  birthDate: string;
+  deathDate: string;
+  gender?: Gender;
+}): string {
   const birth = yearOf(person.birthDate);
   const death = yearOf(person.deathDate);
   if (person.deceased) {
-    if (birth !== null && death !== null) return `${birth} – ${death}`;
-    if (birth !== null) return `b. ${birth} †`;
-    if (death !== null) return `† ${death}`;
-    return 'Deceased';
+    if (birth !== null && death !== null) return t('dates.yearsRange', { birth, death });
+    if (birth !== null) return t('dates.bornShortDeceased', { year: birth });
+    if (death !== null) return t('dates.diedShort', { year: death });
+    return t(byGender(person.gender, 'dates.deceasedMale', 'dates.deceasedFemale'));
   }
-  return birth !== null ? `Born ${birth}` : 'Living';
+  if (birth !== null) {
+    return t(byGender(person.gender, 'dates.bornInMale', 'dates.bornInFemale'), { date: birth });
+  }
+  return t(byGender(person.gender, 'dates.livingMale', 'dates.livingFemale'));
 }
 
 /** Full lifespan line for headers and detail views. */
-export function lifespanText(person: { deceased: boolean; birthDate: string; deathDate: string }): string {
+export function lifespanText(person: {
+  deceased: boolean;
+  birthDate: string;
+  deathDate: string;
+  gender?: Gender;
+}): string {
   const birth = formatDate(person.birthDate);
   const death = formatDate(person.deathDate);
   if (person.deceased) {
-    if (birth && death) return `${birth} – ${death}`;
-    if (birth) return `Born ${birth}`;
-    if (death) return `Died ${death}`;
-    return 'Deceased';
+    if (birth && death) return t('dates.yearsRange', { birth, death });
+    if (birth) return t(byGender(person.gender, 'dates.bornOnMale', 'dates.bornOnFemale'), { date: birth });
+    if (death) return t(byGender(person.gender, 'dates.diedOnMale', 'dates.diedOnFemale'), { date: death });
+    return t(byGender(person.gender, 'dates.deceasedMale', 'dates.deceasedFemale'));
   }
-  return birth ? `Born ${birth}` : 'Living';
+  return birth
+    ? t(byGender(person.gender, 'dates.bornOnMale', 'dates.bornOnFemale'), { date: birth })
+    : t(byGender(person.gender, 'dates.livingMale', 'dates.livingFemale'));
 }
 
 /** Whole years lived, if enough information is present. */
@@ -105,9 +148,9 @@ export function ageAtDeath(person: { deceased: boolean; birthDate: string; death
   return Math.max(0, age);
 }
 
-/** e.g. "22 December 2026" — stable across export runs. */
+/** e.g. "22 December 2026" / "22 décembre 2026" — stable across export runs. */
 export function formatLongDate(date: Date): string {
-  return `${date.getDate()} ${MONTHS_LONG[date.getMonth()]} ${date.getFullYear()}`;
+  return `${date.getDate()} ${MONTHS_LONG[getLocale()][date.getMonth()]} ${date.getFullYear()}`;
 }
 
 /** Relative "last edited" label for the project library. */
@@ -116,21 +159,25 @@ export function formatRelative(value: string, now = new Date()): string {
   if (Number.isNaN(then.getTime())) return '';
   const diffMs = now.getTime() - then.getTime();
   const minutes = Math.floor(diffMs / 60_000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1) return t('dates.justNow');
+  if (minutes < 60) return t('dates.minutesAgo', { count: minutes });
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
+  if (hours < 24) return t('dates.hoursAgo', { count: hours });
   const days = Math.floor(hours / 24);
-  if (days === 1) return 'yesterday';
-  if (days < 7) return `${days} days ago`;
-  return then.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  if (days === 1) return t('dates.yesterday');
+  if (days < 7) return t('dates.daysAgo', { count: days });
+  return then.toLocaleDateString(getLocale() === 'fr' ? 'fr-FR' : 'en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
 }
 
-/** Local clock time for the "Saved 14:02" indicator. */
+/** Local clock time for the "Saved 14:02" indicator, in the interface language (24 h in French). */
 export function formatClock(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleTimeString(getLocale() === 'fr' ? 'fr-FR' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
 }
 
 export function romanNumeral(n: number): string {

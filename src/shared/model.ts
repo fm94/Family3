@@ -1,4 +1,5 @@
 import type { Gender, Person, PersonInput } from './types';
+import { t } from './i18n';
 import { MAX_PHOTO_CHARS } from './types';
 
 export const NAME_MAX = 120;
@@ -20,7 +21,7 @@ export function newId(prefix: string): string {
 }
 
 export function displayName(person: Pick<Person, 'givenName' | 'familyName'>): string {
-  return `${person.givenName} ${person.familyName}`.replace(/\s+/g, ' ').trim() || 'Unnamed';
+  return `${person.givenName} ${person.familyName}`.replace(/\s+/g, ' ').trim() || t('model.unnamed');
 }
 
 /**
@@ -33,7 +34,7 @@ export function familyKey(partners: readonly string[]): string {
 
 /** Display name with only the given name (for inline hints), fallback to full name. */
 export function shortName(person: Pick<Person, 'givenName' | 'familyName'>): string {
-  return person.givenName.trim() || person.familyName.trim() || 'Unnamed';
+  return person.givenName.trim() || person.familyName.trim() || t('model.unnamed');
 }
 
 export function initialsOf(person: Pick<Person, 'givenName' | 'familyName'>): string {
@@ -109,7 +110,7 @@ export function cloneProjectAs(project: import('./types').FamilyProject, name: s
   const now = new Date().toISOString();
   const clone = JSON.parse(JSON.stringify(project)) as import('./types').FamilyProject;
   clone.id = newId('fam');
-  clone.name = name.slice(0, 100).trim() || 'Untitled family';
+  clone.name = name.slice(0, 100).trim() || t('model.untitledFamily');
   clone.createdAt = now;
   clone.updatedAt = now;
   clone.revision = 1;

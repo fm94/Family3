@@ -1,6 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from './app';
+import { resolveLocale, setLocale } from '../src/shared/i18n';
 
 // Optional .env file next to the project (all variables are optional).
 try {
@@ -8,6 +9,10 @@ try {
 } catch {
   // No .env file — defaults apply.
 }
+
+// The server answers in French by default; ROOTLINE_LANG=en (or fr) overrides it. Clients can
+// still request another language per request with the X-Rootline-Locale header.
+setLocale(resolveLocale(process.env.ROOTLINE_LANG, 'fr'));
 
 const port = Number(process.env.PORT || 8787);
 if (!Number.isInteger(port) || port < 1 || port > 65535) {

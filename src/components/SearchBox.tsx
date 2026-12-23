@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import type { FamilyProject } from '../shared/types';
 import { displayName } from '../shared/model';
 import { lifespanText } from '../shared/dates';
+import { useI18n } from '../lib/locale';
 import { Avatar } from './Avatar';
 import { Icon } from './Icon';
 
@@ -22,6 +23,7 @@ function normalize(value: string): string {
 
 /** Family-member finder. Picking a result selects the person, opens details and centres their card. */
 export function SearchBox({ project, onPick, onClose, autoFocus = false }: SearchBoxProps) {
+  const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -118,8 +120,8 @@ export function SearchBox({ project, onPick, onClose, autoFocus = false }: Searc
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={onKeyDown}
-          placeholder="Find someone…"
-          aria-label="Search people in this family tree"
+          placeholder={t('search.placeholder')}
+          aria-label={t('search.ariaLabel')}
           role="combobox"
           aria-expanded={showDropdown}
           aria-controls={listId}
@@ -132,7 +134,7 @@ export function SearchBox({ project, onPick, onClose, autoFocus = false }: Searc
           <button
             type="button"
             className="searchbox-clear"
-            aria-label="Clear search"
+            aria-label={t('search.clear')}
             onClick={() => {
               setQuery('');
               setOpen(false);
@@ -144,11 +146,11 @@ export function SearchBox({ project, onPick, onClose, autoFocus = false }: Searc
         )}
       </div>
       {showDropdown && (
-        <div className="search-results" id={listId} role="listbox" aria-label="Search results">
+        <div className="search-results" id={listId} role="listbox" aria-label={t('search.resultsLabel')}>
           {results.length === 0 ? (
             <div className="search-empty">
               <Icon name="search" size={17} />
-              <span>No one matches “{query.trim()}”.</span>
+              <span>{t('search.noMatch', { query: query.trim() })}</span>
             </div>
           ) : (
             results.map((person, index) => (
@@ -173,7 +175,7 @@ export function SearchBox({ project, onPick, onClose, autoFocus = false }: Searc
           )}
           <div className="search-hint">
             <kbd>↑</kbd>
-            <kbd>↓</kbd> to browse <span>·</span> <kbd>Enter</kbd> to open
+            <kbd>↓</kbd> {t('search.hintBrowse')} <span>·</span> <kbd>Enter</kbd> {t('search.hintOpen')}
           </div>
         </div>
       )}

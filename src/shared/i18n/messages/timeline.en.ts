@@ -1,0 +1,20 @@
+const timeline = {
+  'timeline.eyebrow': 'LIFE TIMELINE',
+  'timeline.aria': 'Life timeline',
+  'timeline.legendLifespan': 'Lifespan',
+  'timeline.legendSingleDate': 'Single date',
+  'timeline.legendLiving': 'Living',
+  'timeline.legendDeceased': 'Deceased',
+  'timeline.summaryEmpty': '{project} · No dated people yet',
+  'timeline.people_one': '{count} person',
+  'timeline.people_other': '{count} people',
+  'timeline.summary': '{people} of {total} with a birth or death year · {min}–{max} · {lifespans}, {singles}',
+  'timeline.lifespan_one': '{count} lifespan',
+  'timeline.lifespan_other': '{count} lifespans',
+  'timeline.singleDate_one': '{count} single date',
+  'timeline.singleDate_other': '{count} single dates',
+  'timeline.today': 'TODAY',
+  'timeline.emptyTitle': 'No birth or death years yet',
+  'timeline.emptyBody': 'Add a year to someone’s birth or death date in the tree and they will line up on this timeline.',
+} as const;
+export default timeline;

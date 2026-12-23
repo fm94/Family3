@@ -12,6 +12,7 @@ import {
 import type { FamilyProject } from '../shared/types';
 import type { FamilyLayout } from '../shared/layout';
 import { Icon } from './Icon';
+import { useI18n } from '../lib/locale';
 
 /* ───────────────────────────── types & constants ───────────────────────────── */
 
@@ -61,6 +62,7 @@ interface MiniMapProps {
 }
 
 function MiniMap({ project, layout, view, size, onNavigate }: MiniMapProps) {
+  const { t } = useI18n();
   const width = 176;
   const height = 108;
   const pad = 7;
@@ -86,7 +88,7 @@ function MiniMap({ project, layout, view, size, onNavigate }: MiniMapProps) {
   };
 
   return (
-    <div className="minimap" aria-hidden="true" title="Overview — click or drag to move around">
+    <div className="minimap" aria-hidden="true" title={t('editor.overviewTitle')}>
       <svg
         width={width}
         height={height}
@@ -184,6 +186,7 @@ export const TreeCanvas = forwardRef<TreeCanvasHandle, TreeCanvasProps>(function
   ref,
 ) {
   void selectedId;
+  const { t } = useI18n();
   const viewportRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -606,13 +609,13 @@ export const TreeCanvas = forwardRef<TreeCanvasHandle, TreeCanvasProps>(function
 
       {!layout.empty && (
         <>
-          <div className="canvas-tools" role="group" aria-label="Canvas zoom controls">
+          <div className="canvas-tools" role="group" aria-label={t('editor.canvasZoomControls')}>
             <button
               type="button"
               className="canvas-tool-btn"
               onClick={() => zoomBy(1 / 1.25)}
-              aria-label="Zoom out"
-              title="Zoom out (−)"
+              aria-label={t('editor.zoomOut')}
+              title={t('editor.zoomOutTitle')}
             >
               <Icon name="minus" size={18} />
             </button>
@@ -620,8 +623,8 @@ export const TreeCanvas = forwardRef<TreeCanvasHandle, TreeCanvasProps>(function
               type="button"
               className="canvas-tool-btn canvas-zoom-value"
               onClick={() => zoomBy(1 / view.k)}
-              aria-label={`Reset zoom to 100 percent (currently ${zoomPercent} percent)`}
-              title="Reset zoom to 100%"
+              aria-label={t('editor.resetZoomAria', { percent: zoomPercent })}
+              title={t('editor.resetZoomTitle')}
             >
               {zoomPercent}%
             </button>
@@ -629,8 +632,8 @@ export const TreeCanvas = forwardRef<TreeCanvasHandle, TreeCanvasProps>(function
               type="button"
               className="canvas-tool-btn"
               onClick={() => zoomBy(1.25)}
-              aria-label="Zoom in"
-              title="Zoom in (+)"
+              aria-label={t('editor.zoomIn')}
+              title={t('editor.zoomInTitle')}
             >
               <Icon name="plus" size={18} />
             </button>
@@ -639,8 +642,8 @@ export const TreeCanvas = forwardRef<TreeCanvasHandle, TreeCanvasProps>(function
               type="button"
               className="canvas-tool-btn"
               onClick={() => fit({ rightInset: fitRightInsetRef.current, animate: true })}
-              aria-label="Fit tree to screen"
-              title="Fit tree to screen (F)"
+              aria-label={t('editor.fitToScreen')}
+              title={t('editor.fitToScreenTitle')}
             >
               <Icon name="fit" size={18} />
             </button>

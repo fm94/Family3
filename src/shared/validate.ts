@@ -1,6 +1,7 @@
 import type { FamilyProject, Gender, Person, Union } from './types';
 import { MAX_PEOPLE, MAX_PHOTO_CHARS, MAX_UNIONS, SCHEMA_VERSION } from './types';
 import { DATE_MAX, NAME_MAX, NOTES_MAX, OCCUPATION_MAX, PLACE_MAX, displayName, familyKey } from './model';
+import { t } from './i18n';
 
 export type ValidationResult = { ok: true; project: FamilyProject } | { ok: false; error: string };
 
@@ -11,7 +12,7 @@ function fail(message: string): never {
 }
 
 function record(value: unknown, label: string): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`${label} must be an object.`);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail(t('validate.mustBeObject', { label }));
   return value as Record<string, unknown>;
 }
 
@@ -22,20 +23,20 @@ function str(
   options: { required?: boolean; trim?: boolean } = {},
 ): string {
   if (value === undefined || value === null) {
-    if (options.required) fail(`${label} is required.`);
+    if (options.required) fail(t('validate.required', { label }));
     return '';
   }
-  if (typeof value !== 'string') fail(`${label} must be text.`);
+  if (typeof value !== 'string') fail(t('validate.mustBeText', { label }));
   const clean = options.trim === false ? value : value.trim();
-  if (options.required && clean.length === 0) fail(`${label} is required.`);
-  if (clean.length > max) fail(`${label} is too long (maximum ${max} characters).`);
+  if (options.required && clean.length === 0) fail(t('validate.required', { label }));
+  if (clean.length > max) fail(t('validate.tooLong', { label, max }));
   return clean;
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 
 function idOf(value: unknown, label: string): string {
-  if (typeof value !== 'string' || !ID_RE.test(value)) fail(`${label} is missing or has an invalid id.`);
+  if (typeof value !== 'string' || !ID_RE.test(value)) fail(t('validate.invalidId', { label }));
   return value;
 }
 
@@ -49,41 +50,42 @@ function timeOf(value: unknown, fallback: string): string {
 
 function photoOf(value: unknown, label: string): string {
   if (value === undefined || value === null || value === '') return '';
-  if (typeof value !== 'string') fail(`${label} has an invalid photo.`);
+  if (typeof value !== 'string') fail(t('validate.invalidPhoto', { label }));
   const clean = value.trim();
-  if (!/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(clean)) fail(`${label} has an invalid photo.`);
-  if (clean.length > MAX_PHOTO_CHARS) fail(`${label}'s photo is too large.`);
+  if (!/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(clean)) fail(t('validate.invalidPhoto', { label }));
+  if (clean.length > MAX_PHOTO_CHARS) fail(t('validate.photoTooLarge', { label }));
   return clean;
 }
 
 function validatePeople(raw: unknown, now: string): Person[] {
-  if (!Array.isArray(raw)) fail('People must be a list.');
-  if (raw.length > MAX_PEOPLE) fail(`This tree has more than ${MAX_PEOPLE} people, which is the limit.`);
+  if (!Array.isArray(raw)) fail(t('validate.peopleList'));
+  if (raw.length > MAX_PEOPLE) fail(t('validate.tooManyPeople', { max: MAX_PEOPLE }));
   const ids = new Set<string>();
   return raw.map((entry, index) => {
-    const r = record(entry, `Person ${index + 1}`);
-    const id = idOf(r.id, `Person ${index + 1}`);
-    if (ids.has(id)) fail(`Duplicate person id "${id}".`);
+    const personLabel = t('validate.personN', { index: index + 1 });
+    const r = record(entry, personLabel);
+    const id = idOf(r.id, personLabel);
+    if (ids.has(id)) fail(t('validate.duplicatePersonId', { id }));
     ids.add(id);
     const names = `${typeof r.givenName === 'string' ? r.givenName : ''} ${typeof r.familyName === 'string' ? r.familyName : ''}`.trim();
-    const label = names ? `Person "${names}"` : `Person ${index + 1}`;
+    const label = names ? t('validate.personNamed', { names }) : personLabel;
     const deceased = Boolean(r.deceased);
     let gender: Gender;
     if (r.gender === undefined || r.gender === null || r.gender === '') gender = 'female';
     else if (r.gender === 'female' || r.gender === 'male') gender = r.gender;
-    else fail(`${label}: gender must be male or female.`);
+    else fail(t('validate.gender', { label }));
     return {
       id,
-      givenName: str(r.givenName, `${label}: given name`, NAME_MAX),
-      familyName: str(r.familyName, `${label}: family name`, NAME_MAX),
+      givenName: str(r.givenName, t('validate.fieldGivenName', { label }), NAME_MAX),
+      familyName: str(r.familyName, t('validate.fieldFamilyName', { label }), NAME_MAX),
       gender,
       deceased,
-      birthDate: str(r.birthDate, `${label}: birth date`, DATE_MAX),
-      deathDate: deceased ? str(r.deathDate, `${label}: death date`, DATE_MAX) : '',
-      birthPlace: str(r.birthPlace, `${label}: birth place`, PLACE_MAX),
-      deathPlace: deceased ? str(r.deathPlace, `${label}: death place`, PLACE_MAX) : '',
-      occupation: str(r.occupation, `${label}: occupation`, OCCUPATION_MAX),
-      notes: str(r.notes, `${label}: notes`, NOTES_MAX),
+      birthDate: str(r.birthDate, t('validate.fieldBirthDate', { label }), DATE_MAX),
+      deathDate: deceased ? str(r.deathDate, t('validate.fieldDeathDate', { label }), DATE_MAX) : '',
+      birthPlace: str(r.birthPlace, t('validate.fieldBirthPlace', { label }), PLACE_MAX),
+      deathPlace: deceased ? str(r.deathPlace, t('validate.fieldDeathPlace', { label }), PLACE_MAX) : '',
+      occupation: str(r.occupation, t('validate.fieldOccupation', { label }), OCCUPATION_MAX),
+      notes: str(r.notes, t('validate.fieldNotes', { label }), NOTES_MAX),
       photo: photoOf(r.photo, label),
       createdAt: timeOf(r.createdAt, now),
     };
@@ -91,34 +93,35 @@ function validatePeople(raw: unknown, now: string): Person[] {
 }
 
 function validateUnions(raw: unknown, people: Person[]): Union[] {
-  if (!Array.isArray(raw)) fail('Unions must be a list.');
-  if (raw.length > MAX_UNIONS) fail(`This tree has more than ${MAX_UNIONS} unions, which is the limit.`);
+  if (!Array.isArray(raw)) fail(t('validate.unionsList'));
+  if (raw.length > MAX_UNIONS) fail(t('validate.tooManyUnions', { max: MAX_UNIONS }));
   const personIds = new Set(people.map((p) => p.id));
   const unionIds = new Set<string>();
   const childToUnion = new Map<string, string>();
   const now = new Date().toISOString();
   return raw.map((entry, index) => {
-    const r = record(entry, `Union ${index + 1}`);
-    const id = idOf(r.id, `Union ${index + 1}`);
-    if (unionIds.has(id)) fail(`Duplicate union id "${id}".`);
+    const unionLabel = t('validate.unionN', { index: index + 1 });
+    const r = record(entry, unionLabel);
+    const id = idOf(r.id, unionLabel);
+    if (unionIds.has(id)) fail(t('validate.duplicateUnionId', { id }));
     unionIds.add(id);
     if (!Array.isArray(r.partners) || r.partners.length < 1 || r.partners.length > 2) {
-      fail(`Union ${index + 1} must have one or two partners.`);
+      fail(t('validate.partnersCount', { index: index + 1 }));
     }
     const partners = r.partners.map((p) => {
-      if (typeof p !== 'string' || !personIds.has(p)) fail(`Union ${index + 1} refers to a partner who does not exist.`);
+      if (typeof p !== 'string' || !personIds.has(p)) fail(t('validate.partnerMissing', { index: index + 1 }));
       return p;
     });
-    if (new Set(partners).size !== partners.length) fail(`Union ${index + 1} lists the same partner twice.`);
-    if (!Array.isArray(r.children)) fail(`Union ${index + 1} must have a children list.`);
+    if (new Set(partners).size !== partners.length) fail(t('validate.partnerTwice', { index: index + 1 }));
+    if (!Array.isArray(r.children)) fail(t('validate.childrenList', { index: index + 1 }));
     const children = r.children.map((c) => {
-      if (typeof c !== 'string' || !personIds.has(c)) fail(`Union ${index + 1} refers to a child who does not exist.`);
+      if (typeof c !== 'string' || !personIds.has(c)) fail(t('validate.childMissing', { index: index + 1 }));
       return c;
     });
-    if (new Set(children).size !== children.length) fail(`Union ${index + 1} lists the same child twice.`);
+    if (new Set(children).size !== children.length) fail(t('validate.childTwice', { index: index + 1 }));
     for (const child of children) {
-      if (partners.includes(child)) fail(`Union ${index + 1} makes someone their own parent.`);
-      if (childToUnion.has(child)) fail(`Someone is listed as a child in more than one family. Each person can have one set of parents; unlink them first.`);
+      if (partners.includes(child)) fail(t('validate.ownParent', { index: index + 1 }));
+      if (childToUnion.has(child)) fail(t('validate.childTwoFamilies'));
       childToUnion.set(child, id);
     }
     return { id, partners, children, createdAt: timeOf(r.createdAt, now) };
@@ -134,7 +137,7 @@ const MAX_COLLAPSED_FAMILIES = 600;
  */
 function validateCollapsedFamilies(raw: unknown, unions: Union[]): string[] {
   if (raw === undefined || raw === null) return [];
-  if (!Array.isArray(raw)) fail('Folded families must be a list.');
+  if (!Array.isArray(raw)) fail(t('validate.foldedList'));
   const parentsWithChildren = new Set<string>();
   for (const union of unions) {
     if (union.children.length > 0) parentsWithChildren.add(familyKey(union.partners));
@@ -173,7 +176,7 @@ function findAncestryLoop(people: Person[], unions: Union[]): string | null {
   };
 
   for (const p of people) {
-    if (visit(p.id)) return 'Family relationships contain a loop — someone is their own ancestor.';
+    if (visit(p.id)) return t('validate.loop');
   }
   return null;
 }
@@ -184,14 +187,14 @@ function findAncestryLoop(people: Person[], unions: Union[]): string | null {
  */
 export function validateProject(input: unknown): ValidationResult {
   try {
-    const r = record(input, 'Project');
+    const r = record(input, t('validate.project'));
     const now = new Date().toISOString();
     if (r.schemaVersion !== undefined && r.schemaVersion !== SCHEMA_VERSION) {
-      fail(`Unsupported project format (expected schema ${SCHEMA_VERSION}).`);
+      fail(t('validate.schema', { version: SCHEMA_VERSION }));
     }
-    const id = idOf(r.id, 'Project');
-    const name = str(r.name, 'Project name', 100, { required: true });
-    const description = str(r.description, 'Project description', 600);
+    const id = idOf(r.id, t('validate.project'));
+    const name = str(r.name, t('validate.projectName'), 100, { required: true });
+    const description = str(r.description, t('validate.projectDescription'), 600);
     const people = validatePeople(r.people, now);
     const unions = validateUnions(r.unions, people);
     const collapsedFamilies = validateCollapsedFamilies(r.collapsedFamilies, unions);
@@ -219,7 +222,7 @@ export function validateProject(input: unknown): ValidationResult {
       if (union.partners.length !== 2) continue;
       const [a, b] = union.partners;
       if (isAncestorIn(project, a, b) || isAncestorIn(project, b, a)) {
-        fail(`${displayName(byId.get(a) as Person)} and ${displayName(byId.get(b) as Person)} cannot be both partners and ancestor/descendant.`);
+        fail(t('validate.partnerAncestor', { a: displayName(byId.get(a) as Person), b: displayName(byId.get(b) as Person) }));
       }
     }
     // A person cannot be a parent in one union and a partner of their own child (covered by the loop above),
@@ -227,7 +230,7 @@ export function validateProject(input: unknown): ValidationResult {
     return { ok: true, project };
   } catch (error) {
     if (error instanceof Invalid) return { ok: false, error: error.message };
-    return { ok: false, error: 'The project data could not be read.' };
+    return { ok: false, error: t('validate.unreadable') };
   }
 }
 

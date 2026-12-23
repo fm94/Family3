@@ -1,0 +1,22 @@
+const common = {
+  'common.cancel': 'Cancel',
+  'common.save': 'Save',
+  'common.delete': 'Delete',
+  'common.close': 'Close',
+  'common.back': 'Back',
+  'common.edit': 'Edit',
+  'common.add': 'Add',
+  'common.remove': 'Remove',
+  'common.done': 'Done',
+  'common.retry': 'Try again',
+  'common.loading': 'Loading…',
+  'common.language': 'Language',
+  'common.switchLanguage': 'Switch language',
+  'common.genderFemale': 'Female',
+  'common.genderMale': 'Male',
+  'common.langFr': 'Français',
+  'common.langEn': 'English',
+  'common.closeDialog': 'Close dialog',
+  'common.dismissNotification': 'Dismiss notification',
+} as const;
+export default common;

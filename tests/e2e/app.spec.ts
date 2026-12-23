@@ -138,6 +138,17 @@ async function openProjectFromLibrary(page: Page, name: string): Promise<void> {
 
 /* ─────────────────────────────── tests ─────────────────────────────────── */
 
+// Rootline ships in French; the flows below assert the English copy, so every test starts with the
+// English locale stored. The dedicated French flow removes that key to exercise the default.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    try {
+      window.localStorage.setItem('rootline-locale', 'en');
+    } catch {
+      /* storage unavailable: the app falls back to French */
+    }
+  });
+});
 test('saves demo edits and project renames, then restores them after reload', async ({ page, request }) => {
   const name = uniqueName('E2E Demo');
   const project = await apiCreate(request, { template: 'demo', name });
@@ -777,4 +788,107 @@ test('exports a life timeline sheet with bars for lifespans and dots for single 
   expect(pngBuffer.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
   expect(pngBuffer.readUInt32BE(16)).toBe(4800);
   expect(pngBuffer.readUInt32BE(20)).toBe(3064);
+});
+
+test('ships in French, switches to English from the header and exports French sheets', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === 'mobile', 'The language switch flow is exercised on desktop.');
+  // Drop the English locale stored by beforeEach so the first-visit French default is exercised
+  // (only on the first load: the reload later in the test must keep the stored choice).
+  await page.addInitScript(() => {
+    try {
+      if (!window.sessionStorage.getItem('rootline-e2e-fresh')) {
+        window.sessionStorage.setItem('rootline-e2e-fresh', '1');
+        window.localStorage.removeItem('rootline-locale');
+      }
+    } catch {
+      /* storage unavailable */
+    }
+  });
+
+  await page.goto('/', { waitUntil: 'networkidle' });
+  await expect(page).toHaveTitle('Rootline — Studio d’arbres généalogiques');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+  const switcher = page.locator('[data-testid="language-switch"]');
+  await expect(switcher).toBeVisible();
+  await expect(page.locator('[data-testid="language-fr"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-testid="language-en"]')).toHaveAttribute('aria-pressed', 'false');
+  // The hero shows on an empty library; once other tests have left trees behind, the welcome
+  // banner leads instead. Either way it is French and offers the new-tree button.
+  if (await page.locator('.hero').count()) {
+    await expect(page.locator('.hero')).toContainText('Chaque famille a son histoire.');
+    await expect(page.locator('.hero')).toContainText('Dessinez le vôtre.');
+    await expect(page.locator('.hero').getByRole('button', { name: 'Nouvel arbre généalogique' })).toBeVisible();
+  } else {
+    await expect(page.locator('.library-welcome')).toContainText('Les archives familiales.');
+    await expect(page.locator('.library-welcome').getByRole('button', { name: 'Nouvel arbre généalogique' })).toBeVisible();
+  }
+
+  // Try the demo family straight from the French library: a client-side navigation to the editor,
+  // so the stored locale is untouched and the editor topbar (with its own switch) opens in French.
+  const heroDemo = page.getByRole('button', { name: 'Explorer la famille de démo' });
+  if (await heroDemo.count()) await heroDemo.click();
+  else await page.getByRole('button', { name: 'Famille de démo' }).first().click();
+  await expect(page).toHaveURL(/\/project\/fam_[0-9a-f]+$/);
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+  await expect(page.locator('.topbar-right [data-testid="language-switch"]')).toBeVisible();
+  await expect(page.locator('.topbar-export')).toContainText('Exporter');
+  await expect(page.locator('[data-testid="language-fr"]').first()).toHaveAttribute('aria-pressed', 'true');
+
+  // Export dialog in French: tree / fan / timeline tabs, then a French timeline SVG.
+  await page.locator('.topbar-export').click();
+  const modal = page.locator('.export-modal');
+  await expect(modal).toBeVisible();
+  await expect(modal).toContainText('Exporter votre arbre généalogique');
+  await expect(modal).toContainText('Arbre généalogique complet');
+  await expect(modal).toContainText('Éventail des ancêtres');
+  await page.locator('[data-testid="export-view-timeline"]').click();
+  await expect(modal).toContainText('Exporter une frise chronologique');
+  await expect(page.locator('[data-testid="timeline-summary"]')).toContainText(
+    '35 personnes sur 35 ont une année de naissance ou de décès',
+  );
+  await expect(page.locator('[data-testid="timeline-summary"]')).toContainText('5 durées de vie (barre) et 30 dates uniques (point)');
+  await page.locator('.format-card[data-format="svg"]').click();
+  const svgDownload = page.waitForEvent('download', { timeout: 60_000 });
+  await page.locator('[data-testid="export-submit"]').click();
+  const svg = await svgDownload;
+  const svgText = fs.readFileSync((await svg.path()) as string, 'utf8');
+  expect(svg.suggestedFilename()).toMatch(/-life-timeline\.svg$/);
+  expect(svgText).toContain('FRISE CHRONOLOGIQUE');
+  expect(svgText).toContain('Giuseppe Marchetti');
+  expect(svgText).toContain('Durée de vie');
+  expect(svgText).toContain('Date unique');
+  expect(svgText).toContain('>n. 1946</text>');
+  expect(svgText).toContain('Exporté le');
+  expect(svgText).not.toContain('LIFE TIMELINE');
+  expect(svgText).not.toContain('Single date');
+  expect((svgText.match(/data-timeline-kind="bar"/g) ?? []).length).toBe(5);
+  expect((svgText.match(/data-timeline-kind="point"/g) ?? []).length).toBe(30);
+  await expect(modal).toHaveCount(0, { timeout: 15_000 });
+
+  // Switching to English updates document language, title and open UI immediately…
+  await page.locator('.topbar-right [data-testid="language-en"]').click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await expect(page).toHaveTitle('Rootline — Family tree studio');
+  await expect(page.locator('.topbar-export')).toContainText('Export');
+  expect(await page.evaluate(() => window.localStorage.getItem('rootline-locale'))).toBe('en');
+  await page.locator('.topbar-export').click();
+  await expect(page.locator('.export-modal')).toContainText('Export your family tree');
+  await page.locator('[data-testid="export-view-timeline"]').click();
+  await expect(page.locator('.export-modal')).toContainText('Export a life timeline');
+  await expect(page.locator('.export-modal')).toContainText('Life timeline');
+  await page.locator('.export-modal').getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator('.export-modal')).toHaveCount(0);
+
+  // …and the stored choice survives a reload.
+  await page.reload({ waitUntil: 'networkidle' });
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await expect(page.locator('.topbar-export')).toContainText('Export');
+  await expect(page.locator('.topbar-right [data-testid="language-en"]')).toHaveAttribute('aria-pressed', 'true');
+
+  // Switching back to French from the editor works too and stores the new choice.
+  await page.locator('.topbar-right [data-testid="language-fr"]').click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+  await expect(page).toHaveTitle('Rootline — Studio d’arbres généalogiques');
+  await expect(page.locator('.topbar-export')).toContainText('Exporter');
+  expect(await page.evaluate(() => window.localStorage.getItem('rootline-locale'))).toBe('fr');
 });

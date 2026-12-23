@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { FamilyProject, Gender, Person, PersonPatch, RelationKind } from '../shared/types';
-import { GENDER_LABELS, GENDERS } from '../shared/types';
+import { GENDERS } from '../shared/types';
 import { displayName } from '../shared/model';
 import { ageAtDeath, lifespanText } from '../shared/dates';
 import {
@@ -11,6 +11,7 @@ import {
   type PartnerLink,
 } from '../shared/ops';
 import { resizePhotoFile } from '../lib/image';
+import { useI18n } from '../lib/locale';
 import { Avatar } from './Avatar';
 import { Icon } from './Icon';
 
@@ -51,6 +52,7 @@ export function Inspector({
   onUnlinkParents,
   onDelete,
 }: InspectorProps) {
+  const { t, tp } = useI18n();
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -71,6 +73,8 @@ export function Inspector({
   const age = ageAtDeath(person);
   const status = person.deceased ? 'deceased' : 'living';
   const fullName = displayName(person);
+  const genderLabel = (gender: Gender) =>
+    t(gender === 'female' ? 'common.genderFemale' : 'common.genderMale');
 
   const patch = (changes: PersonPatch, fieldKey: string) => onUpdate(person.id, changes, fieldKey);
 
@@ -83,7 +87,7 @@ export function Inspector({
       if (!mountedRef.current) return;
       onUpdate(person.id, { photo: dataUrl }, 'photo');
     } catch (error) {
-      if (mountedRef.current) setPhotoError(error instanceof Error ? error.message : 'Could not use that photo.');
+      if (mountedRef.current) setPhotoError(error instanceof Error ? error.message : t('inspector.photoError'));
     } finally {
       if (mountedRef.current) {
         setPhotoBusy(false);
@@ -92,20 +96,28 @@ export function Inspector({
     }
   };
 
-  const PersonChip = ({ target }: { target: Person }) => (
-    <button type="button" className="person-chip" onClick={() => onSelectPerson(target.id)} title={`Open ${displayName(target)}`}>
-      <Avatar person={target} size={22} />
-      <span>{displayName(target)}</span>
-    </button>
-  );
+  const PersonChip = ({ target }: { target: Person }) => {
+    const { t: tChip } = useI18n();
+    return (
+      <button
+        type="button"
+        className="person-chip"
+        onClick={() => onSelectPerson(target.id)}
+        title={tChip('inspector.openPerson', { name: displayName(target) })}
+      >
+        <Avatar person={target} size={22} />
+        <span>{displayName(target)}</span>
+      </button>
+    );
+  };
 
   return (
-    <aside className={`inspector inspector--${status}`} aria-label={`Details for ${fullName}`}>
+    <aside className={`inspector inspector--${status}`} aria-label={t('inspector.detailsFor', { name: fullName })}>
       <div className="inspector-header">
-        <button type="button" className="icon-btn inspector-close" onClick={onClose} aria-label="Close details">
+        <button type="button" className="icon-btn inspector-close" onClick={onClose} aria-label={t('inspector.closeDetails')}>
           <Icon name="x" size={20} />
         </button>
-        <p className="eyebrow inspector-eyebrow">PERSON DETAILS</p>
+        <p className="eyebrow inspector-eyebrow">{t('inspector.eyebrow')}</p>
         <div className="inspector-identity">
           <Avatar person={person} size={68} ring />
           <div className="inspector-identity-text">
@@ -113,38 +125,38 @@ export function Inspector({
             <div className="inspector-badges">
               <span className={`status-chip status-chip--${status}`}>
                 <span className={`status-dot status-dot--${status}`} />
-                {person.deceased ? 'Deceased' : 'Living'}
+                {person.deceased ? t('inspector.deceased') : t('inspector.living')}
               </span>
               <span className="meta-chip">
                 <span className={`gender-glyph gender-glyph--${person.gender}`}>{GENDER_SYMBOL[person.gender]}</span>
-                {GENDER_LABELS[person.gender]}
+                {genderLabel(person.gender)}
               </span>
             </div>
           </div>
         </div>
         <p className="inspector-life">
           {lifespanText(person)}
-          {age !== null ? ` · aged ${age}` : ''}
+          {age !== null ? ` ${t('inspector.aged', { age })}` : ''}
           {person.birthPlace ? ` · ${person.birthPlace}` : ''}
         </p>
-        <div className="quick-actions" role="group" aria-label="Add a relative">
+        <div className="quick-actions" role="group" aria-label={t('inspector.addRelative')}>
           <button type="button" className="quick-action" onClick={() => onAdd('partner')}>
             <Icon name="heart" size={17} />
-            <span>Partner</span>
+            <span>{t('inspector.partner')}</span>
           </button>
           <button type="button" className="quick-action" onClick={() => onAdd('child')}>
             <Icon name="sprout" size={17} />
-            <span>Child</span>
+            <span>{t('inspector.child')}</span>
           </button>
           <button
             type="button"
             className="quick-action"
             onClick={() => onAdd('parent')}
             disabled={parentSlotsFull}
-            title={parentSlotsFull ? `${fullName} already has two parents` : 'Add a parent'}
+            title={parentSlotsFull ? t('inspector.twoParentsTitle', { name: fullName }) : t('inspector.addParentTitle')}
           >
             <Icon name="parent" size={17} />
-            <span>Parent</span>
+            <span>{t('inspector.parent')}</span>
           </button>
         </div>
       </div>
@@ -152,26 +164,26 @@ export function Inspector({
       <div className="inspector-scroll">
         {/* ── Identity ─────────────────────────────────────────────── */}
         <section className="inspector-section">
-          <SectionTitle>Name & identity</SectionTitle>
+          <SectionTitle>{t('inspector.sectionIdentity')}</SectionTitle>
           <div className="form-grid">
             <label className="field">
-              <span className="field-label">Given names</span>
+              <span className="field-label">{t('inspector.givenNames')}</span>
               <input
                 className="input"
                 value={person.givenName}
                 onChange={(event) => patch({ givenName: event.target.value }, 'givenName')}
-                placeholder="Given names"
+                placeholder={t('inspector.givenNames')}
                 maxLength={120}
                 autoComplete="off"
               />
             </label>
             <label className="field">
-              <span className="field-label">Family name</span>
+              <span className="field-label">{t('inspector.familyName')}</span>
               <input
                 className="input"
                 value={person.familyName}
                 onChange={(event) => patch({ familyName: event.target.value }, 'familyName')}
-                placeholder="Family name"
+                placeholder={t('inspector.familyName')}
                 maxLength={120}
                 autoComplete="off"
               />
@@ -179,8 +191,8 @@ export function Inspector({
           </div>
 
           <fieldset className="field fieldset">
-            <legend className="field-label">Sex</legend>
-            <div className="segmented segmented--gender segmented--compact" role="group" aria-label="Sex">
+            <legend className="field-label">{t('inspector.sex')}</legend>
+            <div className="segmented segmented--gender segmented--compact" role="group" aria-label={t('inspector.sex')}>
               {GENDERS.map((option) => (
                 <button
                   key={option}
@@ -190,7 +202,7 @@ export function Inspector({
                   onClick={() => patch({ gender: option }, 'gender')}
                 >
                   <span className="gender-symbol">{GENDER_SYMBOL[option]}</span>
-                  {GENDER_LABELS[option]}
+                  {genderLabel(option)}
                 </button>
               ))}
             </div>
@@ -199,10 +211,10 @@ export function Inspector({
 
         {/* ── Life ─────────────────────────────────────────────────── */}
         <section className="inspector-section">
-          <SectionTitle>Life</SectionTitle>
+          <SectionTitle>{t('inspector.sectionLife')}</SectionTitle>
           <fieldset className="field fieldset">
-            <legend className="field-label">Life status</legend>
-            <div className="status-toggle" role="group" aria-label="Life status">
+            <legend className="field-label">{t('inspector.lifeStatus')}</legend>
+            <div className="status-toggle" role="group" aria-label={t('inspector.lifeStatus')}>
               <button
                 type="button"
                 className={`status-option status-option--living ${!person.deceased ? 'is-active' : ''}`}
@@ -211,8 +223,8 @@ export function Inspector({
               >
                 <span className="status-dot status-dot--living" />
                 <span>
-                  <strong>Living</strong>
-                  <small>Green card</small>
+                  <strong>{t('inspector.living')}</strong>
+                  <small>{t('inspector.greenCard')}</small>
                 </span>
               </button>
               <button
@@ -223,8 +235,8 @@ export function Inspector({
               >
                 <span className="status-dot status-dot--deceased" />
                 <span>
-                  <strong>Deceased</strong>
-                  <small>Rose card</small>
+                  <strong>{t('inspector.deceased')}</strong>
+                  <small>{t('inspector.roseCard')}</small>
                 </span>
               </button>
             </div>
@@ -233,13 +245,13 @@ export function Inspector({
           <div className="form-grid">
             <label className={`field ${!person.deceased ? 'field--full' : ''}`}>
               <span className="field-label">
-                Birth date <em>optional</em>
+                {t('inspector.birthDate')} <em>{t('inspector.optionalDate')}</em>
               </span>
               <input
                 className="input"
                 value={person.birthDate}
                 onChange={(event) => patch({ birthDate: event.target.value }, 'birthDate')}
-                placeholder="1952 or 1952-04-12"
+                placeholder={t('inspector.birthDatePlaceholder')}
                 maxLength={60}
                 autoComplete="off"
               />
@@ -247,13 +259,13 @@ export function Inspector({
             {person.deceased && (
               <label className="field">
                 <span className="field-label">
-                  Death date <em>optional</em>
+                  {t('inspector.deathDate')} <em>{t('inspector.optionalDate')}</em>
                 </span>
                 <input
                   className="input"
                   value={person.deathDate}
                   onChange={(event) => patch({ deathDate: event.target.value }, 'deathDate')}
-                  placeholder="2021 or 2021-03-08"
+                  placeholder={t('inspector.deathDatePlaceholder')}
                   maxLength={60}
                   autoComplete="off"
                 />
@@ -264,13 +276,13 @@ export function Inspector({
           <div className="form-grid">
             <label className={`field ${!person.deceased ? 'field--full' : ''}`}>
               <span className="field-label">
-                Birthplace <em>optional</em>
+                {t('inspector.birthPlace')} <em>{t('inspector.optionalPlace')}</em>
               </span>
               <input
                 className="input"
                 value={person.birthPlace}
                 onChange={(event) => patch({ birthPlace: event.target.value }, 'birthPlace')}
-                placeholder="City, country"
+                placeholder={t('inspector.cityCountryPlaceholder')}
                 maxLength={140}
                 autoComplete="off"
               />
@@ -278,13 +290,13 @@ export function Inspector({
             {person.deceased && (
               <label className="field">
                 <span className="field-label">
-                  Place of death <em>optional</em>
+                  {t('inspector.deathPlace')} <em>{t('inspector.optionalPlace')}</em>
                 </span>
                 <input
                   className="input"
                   value={person.deathPlace}
                   onChange={(event) => patch({ deathPlace: event.target.value }, 'deathPlace')}
-                  placeholder="City, country"
+                  placeholder={t('inspector.cityCountryPlaceholder')}
                   maxLength={140}
                   autoComplete="off"
                 />
@@ -294,13 +306,13 @@ export function Inspector({
 
           <label className="field">
             <span className="field-label">
-              Occupation <em>optional</em>
+              {t('inspector.occupation')} <em>{t('inspector.optionalOccupation')}</em>
             </span>
             <input
               className="input"
               value={person.occupation}
               onChange={(event) => patch({ occupation: event.target.value }, 'occupation')}
-              placeholder="e.g. Architect, Teacher"
+              placeholder={t('inspector.occupationPlaceholder')}
               maxLength={140}
               autoComplete="off"
             />
@@ -309,8 +321,8 @@ export function Inspector({
           <div className="photo-row">
             <Avatar person={person} size={52} />
             <div className="photo-text">
-              <strong>Portrait photo</strong>
-              <span>JPG, PNG or WebP — cropped to a circle and stored with this tree.</span>
+              <strong>{t('inspector.portraitPhoto')}</strong>
+              <span>{t('inspector.photoHint')}</span>
             </div>
             <div className="photo-actions">
               <input
@@ -319,7 +331,7 @@ export function Inspector({
                 accept="image/*"
                 className="visually-hidden"
                 onChange={(event) => void handlePhotoFile(event.target.files?.[0])}
-                aria-label="Upload portrait photo"
+                aria-label={t('inspector.uploadPhotoAria')}
               />
               <button
                 type="button"
@@ -328,7 +340,7 @@ export function Inspector({
                 disabled={photoBusy}
               >
                 {photoBusy ? <span className="spinner spinner--sm" aria-hidden="true" /> : <Icon name="upload" size={15} />}
-                {person.photo ? 'Replace' : 'Upload'}
+                {person.photo ? t('inspector.replace') : t('inspector.upload')}
               </button>
               {person.photo && (
                 <button
@@ -337,7 +349,7 @@ export function Inspector({
                   onClick={() => patch({ photo: '' }, 'photo')}
                   disabled={photoBusy}
                 >
-                  Remove
+                  {t('common.remove')}
                 </button>
               )}
             </div>
@@ -350,13 +362,13 @@ export function Inspector({
 
           <label className="field">
             <span className="field-label">
-              Notes <em>optional</em>
+              {t('inspector.notes')} <em>{t('inspector.optionalNotes')}</em>
             </span>
             <textarea
               className="input textarea"
               value={person.notes}
               onChange={(event) => patch({ notes: event.target.value }, 'notes')}
-              placeholder="Stories, milestones, small details worth keeping…"
+              placeholder={t('inspector.notesPlaceholder')}
               rows={3}
               maxLength={5000}
             />
@@ -365,14 +377,14 @@ export function Inspector({
 
         {/* ── Relationships ────────────────────────────────────────── */}
         <section className="inspector-section">
-          <SectionTitle>Relationships</SectionTitle>
+          <SectionTitle>{t('inspector.sectionRelationships')}</SectionTitle>
 
           <div className="relation-block">
             <div className="relation-heading">
-              <span className="relation-label">Parents</span>
+              <span className="relation-label">{t('inspector.parents')}</span>
               {parents.length > 0 && (
                 <button type="button" className="text-btn text-btn--quiet" onClick={onUnlinkParents}>
-                  Unlink parents
+                  {t('inspector.unlinkParents')}
                 </button>
               )}
             </div>
@@ -384,9 +396,9 @@ export function Inspector({
               </div>
             ) : (
               <div className="relation-empty">
-                <span>No parents linked yet.</span>
+                <span>{t('inspector.noParents')}</span>
                 <button type="button" className="text-btn" onClick={() => onAdd('parent')}>
-                  <Icon name="plus" size={14} /> Add parent
+                  <Icon name="plus" size={14} /> {t('inspector.addParent')}
                 </button>
               </div>
             )}
@@ -394,14 +406,14 @@ export function Inspector({
 
           <div className="relation-block">
             <div className="relation-heading">
-              <span className="relation-label">Partners & children</span>
+              <span className="relation-label">{t('inspector.partnersAndChildren')}</span>
               <button type="button" className="text-btn" onClick={() => onAdd('partner')}>
-                <Icon name="plus" size={14} /> Add partner
+                <Icon name="plus" size={14} /> {t('inspector.addPartner')}
               </button>
             </div>
             {partnerLinks.length === 0 ? (
               <div className="relation-empty">
-                <span>No partner linked yet.</span>
+                <span>{t('inspector.noPartner')}</span>
               </div>
             ) : (
               <div className="relation-cards">
@@ -411,7 +423,7 @@ export function Inspector({
                       {link.partner ? (
                         <PersonChip target={link.partner} />
                       ) : (
-                        <span className="single-parent-tag">Single parent</span>
+                        <span className="single-parent-tag">{t('inspector.singleParent')}</span>
                       )}
                       <button
                         type="button"
@@ -419,10 +431,10 @@ export function Inspector({
                         onClick={() => onUnlinkPartner(link)}
                         aria-label={
                           link.partner
-                            ? `Unlink ${displayName(link.partner)} as partner`
-                            : 'Remove this single-parent family'
+                            ? t('inspector.unlinkPartnerAria', { name: displayName(link.partner) })
+                            : t('inspector.removeSingleParentAria')
                         }
-                        title={link.partner ? 'Unlink partner' : 'Remove single-parent family'}
+                        title={link.partner ? t('inspector.unlinkPartnerTitle') : t('inspector.removeSingleParentTitle')}
                       >
                         <Icon name="x" size={15} />
                       </button>
@@ -430,7 +442,7 @@ export function Inspector({
                     {link.children.length > 0 && (
                       <div className="relation-children">
                         <span className="relation-children-label">
-                          {link.children.length === 1 ? '1 child' : `${link.children.length} children`}
+                          {tp('inspector.childCount', link.children.length)}
                         </span>
                         <div className="chip-list chip-list--small">
                           {link.children.map((child) => (
@@ -448,10 +460,10 @@ export function Inspector({
           <div className="relation-block">
             <div className="relation-heading">
               <span className="relation-label">
-                Children {childLinks.length > 0 && <span className="count-badge">{childLinks.length}</span>}
+                {t('inspector.children')} {childLinks.length > 0 && <span className="count-badge">{childLinks.length}</span>}
               </span>
               <button type="button" className="text-btn" onClick={() => onAdd('child')}>
-                <Icon name="plus" size={14} /> Add child
+                <Icon name="plus" size={14} /> {t('inspector.addChild')}
               </button>
             </div>
             {childLinks.length > 0 ? (
@@ -462,7 +474,7 @@ export function Inspector({
               </div>
             ) : (
               <div className="relation-empty">
-                <span>No children yet.</span>
+                <span>{t('inspector.noChildren')}</span>
               </div>
             )}
           </div>
@@ -470,7 +482,7 @@ export function Inspector({
           {siblings.length > 0 && (
             <div className="relation-block">
               <div className="relation-heading">
-                <span className="relation-label">Siblings</span>
+                <span className="relation-label">{t('inspector.siblings')}</span>
               </div>
               <div className="chip-list">
                 {siblings.map((sibling) => (
@@ -483,7 +495,7 @@ export function Inspector({
 
         <div className="inspector-danger">
           <button type="button" className="btn btn-danger-ghost btn-block" onClick={onDelete}>
-            <Icon name="trash" size={17} /> Delete this person…
+            <Icon name="trash" size={17} /> {t('inspector.deletePerson')}
           </button>
         </div>
       </div>

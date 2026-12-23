@@ -4,6 +4,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { ProjectStore } from './store';
 import { ApiError } from './errors';
 import { ModelError } from '../src/shared/ops';
+import { getLocale, isLocale, setLocale, t, type Locale } from '../src/shared/i18n';
 
 export interface CreateAppOptions {
   dataDir: string;
@@ -17,6 +18,9 @@ export function createApp(options: CreateAppOptions): express.Express {
   const staticDir = options.staticDir ? path.resolve(options.staticDir) : undefined;
   const indexHtml = staticDir ? path.join(staticDir, 'index.html') : undefined;
   const hasUi = Boolean(indexHtml && fs.existsSync(indexHtml));
+  // Locale active when the app was created (French in production, English in unit tests).
+  // Each request may ask for another language with the X-Rootline-Locale header.
+  const serverDefaultLocale: Locale = getLocale();
 
   app.disable('x-powered-by');
   app.use((req: Request, res: Response, next: NextFunction) => {
@@ -24,6 +28,14 @@ export function createApp(options: CreateAppOptions): express.Express {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    next();
+  });
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const requested = req.header('x-rootline-locale');
+    setLocale(isLocale(requested) ? requested : serverDefaultLocale);
+    const restore = () => setLocale(serverDefaultLocale);
+    res.on('finish', restore);
+    res.on('close', restore);
     next();
   });
   app.use(express.json({ limit: '25mb' }));
@@ -80,7 +92,7 @@ export function createApp(options: CreateAppOptions): express.Express {
   });
 
   app.use('/api', (_req, res) => {
-    res.status(404).json({ error: 'API route not found.' });
+    res.status(404).json({ error: t('server.routeNotFound') });
   });
 
   // ── Built web app (SPA) ────────────────────────────────────────────────────
@@ -105,7 +117,7 @@ export function createApp(options: CreateAppOptions): express.Express {
       res
         .status(503)
         .type('text/plain')
-        .send('Rootline API is running, but the web UI has not been built. Run "npm run build" (or use "npm run dev" while developing).');
+        .send(t('server.uiNotBuilt'));
       return;
     }
     res.setHeader('Cache-Control', 'no-cache');
@@ -115,7 +127,7 @@ export function createApp(options: CreateAppOptions): express.Express {
   });
 
   app.use((_req: Request, res: Response) => {
-    res.status(404).json({ error: 'Not found.' });
+    res.status(404).json({ error: t('server.notFound') });
   });
 
   // ── Error handler ──────────────────────────────────────────────────────────
@@ -131,15 +143,15 @@ export function createApp(options: CreateAppOptions): express.Express {
     }
     const maybeBodyError = err as { type?: string; status?: number } | null;
     if (maybeBodyError && maybeBodyError.type === 'entity.too.large') {
-      res.status(413).json({ error: 'The request is too large. Try using smaller photos.' });
+      res.status(413).json({ error: t('server.tooLarge') });
       return;
     }
     if (err instanceof SyntaxError && maybeBodyError && 'body' in maybeBodyError) {
-      res.status(400).json({ error: 'The request body is not valid JSON.' });
+      res.status(400).json({ error: t('server.invalidJson') });
       return;
     }
     console.error('[rootline] Unexpected error:', err);
-    res.status(500).json({ error: 'Something went wrong on the server. Please try again.' });
+    res.status(500).json({ error: t('server.unexpected') });
   });
 
   return app;

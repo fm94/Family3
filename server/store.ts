@@ -4,9 +4,10 @@ import type { FamilyProject, ProjectSummary } from '../src/shared/types';
 import { MAX_PEOPLE } from '../src/shared/types';
 import { computeGenerationModel } from '../src/shared/generations';
 import { cloneProjectAs, newId } from '../src/shared/model';
-import { createDemoProject, DEMO_PROJECT_DESCRIPTION, DEMO_PROJECT_NAME } from '../src/shared/demo';
+import { createDemoProject, demoProjectDescription, demoProjectName } from '../src/shared/demo';
 import { createEmptyProject } from '../src/shared/ops';
 import { validateProject, validateProjectName } from '../src/shared/validate';
+import { t } from '../src/shared/i18n';
 import { ApiError } from './errors';
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
@@ -31,7 +32,7 @@ export class ProjectStore {
   }
 
   private fileFor(id: string): string {
-    if (!ID_PATTERN.test(id)) throw new ApiError(404, 'Project not found.');
+    if (!ID_PATTERN.test(id)) throw new ApiError(404, t('server.projectNotFound'));
     return path.join(this.dataDir, `${id}.json`);
   }
 
@@ -40,20 +41,20 @@ export class ProjectStore {
     try {
       raw = fs.readFileSync(file, 'utf8');
     } catch {
-      throw new ApiError(404, 'Project not found.');
+      throw new ApiError(404, t('server.projectNotFound'));
     }
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
     } catch {
-      throw new ApiError(500, 'This project file is damaged and could not be read.');
+      throw new ApiError(500, t('server.damaged'));
     }
     const result = validateProject(parsed);
     if (!result.ok) {
-      throw new ApiError(500, `This project file could not be read: ${result.error}`);
+      throw new ApiError(500, t('server.unreadable', { error: result.error }));
     }
     if (idForError && result.project.id !== idForError) {
-      throw new ApiError(500, 'This project file has a mismatched id.');
+      throw new ApiError(500, t('server.mismatchedId'));
     }
     return result.project;
   }
@@ -143,24 +144,24 @@ export class ProjectStore {
     const template = input?.template;
     let project: FamilyProject;
     if (template === 'demo') {
-      const requested = typeof input.name === 'string' && input.name.trim() ? input.name : DEMO_PROJECT_NAME;
+      const requested = typeof input.name === 'string' && input.name.trim() ? input.name : demoProjectName();
       project = createDemoProject(requested.slice(0, 100));
       if (typeof input.description === 'string' && input.description.trim()) {
         project.description = input.description.trim().slice(0, 600);
       } else {
-        project.description = DEMO_PROJECT_DESCRIPTION;
+        project.description = demoProjectDescription();
       }
     } else if (template === undefined || template === 'empty') {
       const name = validateProjectName(input?.name ?? '');
-      if (!name) throw new ApiError(400, 'Please give your family tree a name (1–100 characters).');
+      if (!name) throw new ApiError(400, t('server.nameRequired'));
       const description = typeof input.description === 'string' ? input.description.trim() : '';
-      if (description.length > 600) throw new ApiError(400, 'Description is too long (maximum 600 characters).');
+      if (description.length > 600) throw new ApiError(400, t('server.descriptionTooLong'));
       project = createEmptyProject(name, description);
     } else {
-      throw new ApiError(400, 'Unknown project template.');
+      throw new ApiError(400, t('server.unknownTemplate'));
     }
     const checked = validateProject(project);
-    if (!checked.ok) throw new ApiError(500, `Could not create the project: ${checked.error}`);
+    if (!checked.ok) throw new ApiError(500, t('server.createFailed', { error: checked.error }));
     this.writeFile(checked.project);
     return checked.project;
   }
@@ -177,10 +178,10 @@ export class ProjectStore {
     const existing = this.get(id);
     if (force !== true) {
       if (typeof baseRevision !== 'number' || !Number.isFinite(baseRevision)) {
-        throw new ApiError(400, 'baseRevision is required when saving.');
+        throw new ApiError(400, t('server.baseRevisionRequired'));
       }
       if (baseRevision !== existing.revision) {
-        throw new ApiError(409, 'This family tree was changed in another tab or browser.', {
+        throw new ApiError(409, t('server.conflict'), {
           code: 'conflict',
           current: existing,
         });
@@ -188,7 +189,7 @@ export class ProjectStore {
     }
     const checked = validateProject(input);
     if (!checked.ok) throw new ApiError(400, checked.error);
-    if (checked.project.id !== id) throw new ApiError(400, 'The project id does not match the URL.');
+    if (checked.project.id !== id) throw new ApiError(400, t('server.idMismatch'));
     const now = new Date().toISOString();
     const saved: FamilyProject = {
       ...checked.project,
@@ -205,7 +206,7 @@ export class ProjectStore {
   rename(id: string, nameInput: unknown): FamilyProject {
     const existing = this.get(id);
     const name = validateProjectName(nameInput);
-    if (!name) throw new ApiError(400, 'Please enter a name between 1 and 100 characters.');
+    if (!name) throw new ApiError(400, t('server.nameLength'));
     const saved: FamilyProject = {
       ...existing,
       name,
@@ -219,17 +220,17 @@ export class ProjectStore {
 
   duplicate(id: string): FamilyProject {
     const existing = this.get(id);
-    const baseName = existing.name.replace(/\s+\(copy( \d+)?\)$/i, '');
-    let candidate = `${baseName} (copy)`.slice(0, 100);
+    const baseName = existing.name.replace(/\s+\((?:copy|copie)(?: \d+)?\)$/i, '');
+    let candidate = t('server.copySingle', { base: baseName }).slice(0, 100);
     let counter = 2;
     const taken = new Set(this.list().map((p) => p.name));
     while (taken.has(candidate)) {
-      candidate = `${baseName} (copy ${counter})`.slice(0, 100);
+      candidate = t('server.copyNumbered', { base: baseName, n: counter }).slice(0, 100);
       counter += 1;
     }
     const copy = cloneProjectAs(existing, candidate);
     const checked = validateProject(copy);
-    if (!checked.ok) throw new ApiError(500, `Could not duplicate the project: ${checked.error}`);
+    if (!checked.ok) throw new ApiError(500, t('server.duplicateFailed', { error: checked.error }));
     this.writeFile(checked.project);
     return checked.project;
   }
@@ -237,7 +238,7 @@ export class ProjectStore {
   importProject(input: unknown): FamilyProject {
     const checked = validateProject(input);
     if (!checked.ok) throw new ApiError(400, checked.error);
-    if (checked.project.people.length > MAX_PEOPLE) throw new ApiError(400, 'This project has too many people.');
+    if (checked.project.people.length > MAX_PEOPLE) throw new ApiError(400, t('server.tooManyPeople'));
     const now = new Date().toISOString();
     const project: FamilyProject = {
       ...checked.project,

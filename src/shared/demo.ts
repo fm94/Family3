@@ -1,6 +1,7 @@
 import type { FamilyProject, Gender, Person, Union } from './types';
 import { SCHEMA_VERSION } from './types';
 import { newId } from './model';
+import { t } from './i18n';
 
 const SEED_TIME = '2025-01-01T10:00:00.000Z';
 
@@ -38,12 +39,16 @@ function u(id: string, partners: string[], children: string[]): Union {
   return { id, partners, children, createdAt: SEED_TIME };
 }
 
-export const DEMO_PROJECT_NAME = 'The Marchetti–Novák Family (demo)';
-export const DEMO_PROJECT_DESCRIPTION =
-  'Four generations, two countries and one big table. A demo family to explore, edit, export — or delete once you start your own.';
+export function demoProjectName(): string {
+  return t('model.demoName');
+}
+
+export function demoProjectDescription(): string {
+  return t('model.demoDescription');
+}
 
 /** A rich, editable 35-person, four-generation sample with remarriage, two root families and living/deceased branches. */
-export function createDemoProject(name = DEMO_PROJECT_NAME): FamilyProject {
+export function createDemoProject(name = demoProjectName()): FamilyProject {
   const now = new Date().toISOString();
   const people: Person[] = [
     // ── Generation I: Florence ──────────────────────────────────────────────
@@ -108,8 +113,8 @@ export function createDemoProject(name = DEMO_PROJECT_NAME): FamilyProject {
   return {
     schemaVersion: SCHEMA_VERSION,
     id: newId('fam'),
-    name: name.slice(0, 100) || DEMO_PROJECT_NAME,
-    description: DEMO_PROJECT_DESCRIPTION,
+    name: name.slice(0, 100) || demoProjectName(),
+    description: demoProjectDescription(),
     people,
     unions,
     collapsedFamilies: [],

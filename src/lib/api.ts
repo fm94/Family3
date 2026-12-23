@@ -1,4 +1,5 @@
 import type { FamilyProject, ProjectSummary } from '../shared/types';
+import { getLocale, t } from '../shared/i18n';
 
 export class ApiError extends Error {
   status: number;
@@ -14,8 +15,6 @@ export class ApiError extends Error {
   }
 }
 
-const OFFLINE_MESSAGE = "Can't reach the Rootline server. Check your connection and try again.";
-
 interface RequestOptions {
   method?: string;
   body?: unknown;
@@ -27,14 +26,18 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   try {
     response = await fetch(path, {
       method: options.method ?? 'GET',
-      headers: options.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      headers: {
+        // Lets the server answer API errors in the language the visitor is using.
+        'X-Rootline-Locale': getLocale(),
+        ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       signal: options.signal,
       cache: 'no-store',
     });
   } catch (error) {
-    if ((error as Error).name === 'AbortError') throw new ApiError('The request timed out. Please try again.', 0);
-    throw new ApiError(OFFLINE_MESSAGE, 0);
+    if ((error as Error).name === 'AbortError') throw new ApiError(t('api.timeout'), 0);
+    throw new ApiError(t('api.unreachable'), 0);
   }
   if (response.status === 204) return undefined as T;
   let data: unknown = null;
@@ -48,7 +51,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
   if (!response.ok) {
     const payload = (data ?? {}) as { error?: string; code?: string; current?: FamilyProject };
-    const message = payload.error || `Request failed (${response.status}).`;
+    const message = payload.error || t('api.failed', { status: response.status });
     throw new ApiError(message, response.status, payload);
   }
   return data as T;

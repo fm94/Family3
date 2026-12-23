@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Person } from '../shared/types';
 import { displayName } from '../shared/model';
 import { lifespanText, ageAtDeath } from '../shared/dates';
+import { useI18n } from '../lib/locale';
 import { Avatar } from './Avatar';
 import { Icon, type IconName } from './Icon';
 import type { RelationKind } from '../shared/types';
@@ -40,6 +41,7 @@ export function PersonMenu({
   onFocus,
   onDelete,
 }: PersonMenuProps) {
+  const { t } = useI18n();
   const menuRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState(() => {
     if (typeof window === 'undefined') return { left: anchor.x, top: anchor.y };
@@ -85,26 +87,26 @@ export function PersonMenu({
   }, []);
 
   const items: Array<MenuItem | { key: string; separator: true }> = [
-    { key: 'edit', label: 'Edit details', icon: 'pencil', action: onEdit },
+    { key: 'edit', label: t('personMenu.editDetails'), icon: 'pencil', action: onEdit },
     {
       key: 'partner',
-      label: 'Add partner / spouse',
+      label: t('personMenu.addPartner'),
       icon: 'heart',
       action: () => onAdd('partner'),
     },
-    { key: 'child', label: 'Add child', icon: 'sprout', action: () => onAdd('child') },
+    { key: 'child', label: t('personMenu.addChild'), icon: 'sprout', action: () => onAdd('child') },
     {
       key: 'parent',
-      label: 'Add parent',
+      label: t('personMenu.addParent'),
       icon: 'parent',
       disabled: !canAddParent,
-      hint: canAddParent ? undefined : 'Already has two parents',
+      hint: canAddParent ? undefined : t('personMenu.alreadyTwoParents'),
       action: () => onAdd('parent'),
     },
     { key: 'sep', separator: true },
-    { key: 'focus', label: 'Centre on this person', icon: 'focus', action: onFocus },
+    { key: 'focus', label: t('personMenu.centreOnPerson'), icon: 'focus', action: onFocus },
     { key: 'sep2', separator: true },
-    { key: 'delete', label: 'Delete person…', icon: 'trash', danger: true, action: onDelete },
+    { key: 'delete', label: t('personMenu.deletePerson'), icon: 'trash', danger: true, action: onDelete },
   ];
 
   const onMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -128,7 +130,7 @@ export function PersonMenu({
         ref={menuRef}
         className="person-menu"
         role="menu"
-        aria-label={`Actions for ${displayName(person)}`}
+        aria-label={t('personMenu.actionsFor', { name: displayName(person) })}
         style={{ left: position.left, top: position.top, width: MENU_WIDTH }}
         onKeyDown={onMenuKeyDown}
         onContextMenu={(event) => event.preventDefault()}
@@ -139,7 +141,7 @@ export function PersonMenu({
             <strong>{displayName(person)}</strong>
             <span>
               {lifespanText(person)}
-              {age !== null ? ` · aged ${age}` : ''}
+              {age !== null ? ` ${t('inspector.aged', { age })}` : ''}
             </span>
           </div>
         </div>

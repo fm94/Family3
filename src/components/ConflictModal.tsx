@@ -3,6 +3,7 @@ import type { FamilyProject } from '../shared/types';
 import { formatClock } from '../shared/dates';
 import { Modal } from './Modal';
 import { Icon } from './Icon';
+import { useI18n } from '../lib/locale';
 
 interface ConflictModalProps {
   localProject: FamilyProject;
@@ -20,6 +21,7 @@ interface ConflictModalProps {
  * editor loaded it. The user chooses how to reconcile — never silently lose work.
  */
 export function ConflictModal({ localProject, conflict, onReload, onOverwrite, onSaveCopy }: ConflictModalProps) {
+  const { t } = useI18n();
   const [busy, setBusy] = useState<'overwrite' | 'copy' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,7 +30,7 @@ export function ConflictModal({ localProject, conflict, onReload, onOverwrite, o
     setBusy('overwrite');
     const ok = await onOverwrite();
     if (!ok) {
-      setError('Your changes could not be saved over the newer version. Check your connection and try again, or save a copy.');
+      setError(t('conflict.overwriteFailed'));
       setBusy(null);
     }
   };
@@ -37,10 +39,10 @@ export function ConflictModal({ localProject, conflict, onReload, onOverwrite, o
     setError(null);
     setBusy('copy');
     try {
-      const name = `${localProject.name.replace(/\s+\(copy\)$/i, '')} (copy)`.slice(0, 100);
+      const name = `${localProject.name.replace(/\s+\((?:copy|copie)\)$/i, '')}${t('conflict.copySuffix')}`.slice(0, 100);
       await onSaveCopy(name);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'The copy could not be saved.');
+      setError(err instanceof Error ? err.message : t('conflict.copyFailed'));
       setBusy(null);
     }
   };
@@ -49,8 +51,8 @@ export function ConflictModal({ localProject, conflict, onReload, onOverwrite, o
 
   return (
     <Modal
-      title="This tree was saved somewhere else"
-      eyebrow="SAVE CONFLICT"
+      title={t('conflict.title')}
+      eyebrow={t('conflict.eyebrow')}
       onClose={() => undefined}
       size="md"
       dismissible={false}
@@ -61,14 +63,13 @@ export function ConflictModal({ localProject, conflict, onReload, onOverwrite, o
           <Icon name="alert" size={24} />
         </div>
         <p>
-          A newer version of <strong>{conflict.name}</strong> was saved
-          {serverTime ? ` at ${serverTime}` : ''} from another tab or browser
-          {conflict.revision > localProject.revision ? ` (version ${conflict.revision})` : ''}. Your edits in this tab
-          are still here and nothing has been lost yet.
+          {t('conflict.bodyPrefix')} <strong>{conflict.name}</strong>{t('conflict.bodySaved')}
+          {serverTime ? t('conflict.bodyAt', { time: serverTime }) : ''}
+          {t('conflict.bodyFrom')}
+          {conflict.revision > localProject.revision ? t('conflict.bodyVersion', { version: conflict.revision }) : ''}
+          {t('conflict.bodySuffix')}
         </p>
-        <p className="conflict-sub">
-          Choose how to continue. To keep both versions, save your edits as a separate copy.
-        </p>
+        <p className="conflict-sub">{t('conflict.subtitle')}</p>
       </div>
 
       {error && (
@@ -79,11 +80,11 @@ export function ConflictModal({ localProject, conflict, onReload, onOverwrite, o
 
       <div className="conflict-actions">
         <button type="button" className="btn btn-ghost" onClick={onReload} disabled={busy !== null}>
-          Load the newer version
+          {t('conflict.reload')}
         </button>
         <button type="button" className="btn btn-soft" onClick={() => void handleCopy()} disabled={busy !== null}>
           {busy === 'copy' ? <span className="spinner spinner--sm" aria-hidden="true" /> : <Icon name="copy" size={17} />}
-          Save mine as a copy
+          {t('conflict.saveCopy')}
         </button>
         <button
           type="button"
@@ -92,13 +93,10 @@ export function ConflictModal({ localProject, conflict, onReload, onOverwrite, o
           disabled={busy !== null}
         >
           {busy === 'overwrite' ? <span className="spinner spinner--sm" aria-hidden="true" /> : <Icon name="save" size={17} />}
-          Overwrite with mine
+          {t('conflict.overwrite')}
         </button>
       </div>
-      <p className="conflict-footnote">
-        “Load the newer version” discards edits made in this tab. “Overwrite” replaces the server version with what you
-        see here. “Save as a copy” keeps both.
-      </p>
+      <p className="conflict-footnote">{t('conflict.footnote')}</p>
     </Modal>
   );
 }

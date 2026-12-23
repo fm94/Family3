@@ -1,6 +1,7 @@
 import type { FamilyProject, Person } from './types';
 import { displayName, initialsOf } from './model';
 import { formatLongDate, yearOf } from './dates';
+import { t, tp } from './i18n';
 
 /** Logical SVG canvas for an ancestor fan chart; export scales multiply this size. */
 export const FAN_CHART_WIDTH = 2400;
@@ -111,7 +112,7 @@ export function buildAncestorFan(
 ): FanChartData {
   const byId = new Map(project.people.map((person) => [person.id, person]));
   const focus = byId.get(focusPersonId);
-  if (!focus) throw new Error('Choose a person who is in this tree to centre the fan chart.');
+  if (!focus) throw new Error(t('fan.personMissing'));
   const parents = parentMap(project);
   const requested =
     options.generations === undefined || options.generations === 'all'
@@ -450,9 +451,13 @@ function fitRadialLabel(
 function fanYears(person: Person): string {
   const birth = yearOf(person.birthDate);
   const death = yearOf(person.deathDate);
-  if (birth !== null && death !== null) return `${birth} – ${death}`;
-  if (birth !== null) return person.deceased ? `b. ${birth}` : `born ${birth}`;
-  if (death !== null) return `† ${death}`;
+  if (birth !== null && death !== null) return t('dates.yearsRange', { birth, death });
+  if (birth !== null) {
+    return person.deceased
+      ? t('dates.bornShort', { year: birth })
+      : t(person.gender === 'female' ? 'fan.bornWordFemale' : 'fan.bornWordMale', { year: birth });
+  }
+  if (death !== null) return t('dates.diedShort', { year: death });
   return '';
 }
 
@@ -709,8 +714,8 @@ export function renderFanChartSvg(
     }
     const notePoint = polar(cx, cy, 430, 270);
     body.push(
-      `<text x="${cx}" y="${num(notePoint.y - 4)}" text-anchor="middle" font-family="${SERIF}" font-size="28" font-weight="600" fill="${INK}">No recorded parents yet</text>`,
-      `<text x="${cx}" y="${num(notePoint.y + 28)}" text-anchor="middle" font-family="${SANS}" font-size="16" font-weight="500" fill="${MUTED}">Add parents to this person in the tree and they will appear around this fan.</text>`,
+      `<text x="${cx}" y="${num(notePoint.y - 4)}" text-anchor="middle" font-family="${SERIF}" font-size="28" font-weight="600" fill="${INK}">${escapeXml(t('fan.noneTitle'))}</text>`,
+      `<text x="${cx}" y="${num(notePoint.y + 28)}" text-anchor="middle" font-family="${SANS}" font-size="16" font-weight="500" fill="${MUTED}">${escapeXml(t('fan.noneBody'))}</text>`,
     );
   }
 
@@ -729,28 +734,28 @@ export function renderFanChartSvg(
 
   // Header: eyebrow, title, project/depth summary, legend.
   body.push(
-    `<text x="88" y="70" font-family="${SANS}" font-size="14" font-weight="800" letter-spacing="3.2" fill="#9A6B45">ANCESTOR FAN CHART</text>`,
+    `<text x="88" y="70" font-family="${SANS}" font-size="14" font-weight="800" letter-spacing="3.2" fill="#9A6B45">${escapeXml(t('fan.eyebrow'))}</text>`,
   );
   const legendX = W - 330;
   const titleMaxWidth = legendX - 88 - 70;
-  const title = fitSingleLine(`Ancestors of ${displayName(data.focus)}`, 46, 29, titleMaxWidth);
+  const title = fitSingleLine(t('fan.title', { name: displayName(data.focus) }), 46, 29, titleMaxWidth);
   body.push(
     `<text x="88" y="124" font-family="${SERIF}" font-size="${num(title.font)}" font-weight="600" fill="${INK}">${escapeXml(title.text)}</text>`,
   );
-  const generationLabel = `${data.generations} generation${data.generations === 1 ? '' : 's'}`;
-  const ancestorLabel = `${data.totalAncestors} ancestor${data.totalAncestors === 1 ? '' : 's'}`;
+  const generationLabel = tp('fan.generation', data.generations);
+  const ancestorLabel = tp('fan.ancestor', data.totalAncestors);
   const summary =
     data.generations === 0
-      ? `${data.projectName} · No recorded ancestors yet`
-      : `${data.projectName} · ${generationLabel} · ${ancestorLabel}`;
+      ? t('fan.noAncestorsSubtitle', { project: data.projectName })
+      : t('fan.subtitle', { project: data.projectName, generations: generationLabel, ancestors: ancestorLabel });
   const subtitle = fitSingleLine(summary, 16, 12, titleMaxWidth);
   body.push(
     `<text x="88" y="158" font-family="${SANS}" font-size="${num(subtitle.font)}" font-weight="500" fill="${MUTED}">${escapeXml(subtitle.text)}</text>`,
   );
   const legendItems = [
-    { color: '#396894', label: 'Dad’s side', dashed: false },
-    { color: '#A94E43', label: 'Mom’s side', dashed: false },
-    { color: '#EFE4D6', label: 'Not recorded', dashed: true },
+    { color: '#396894', label: t('fan.legendDad'), dashed: false },
+    { color: '#A94E43', label: t('fan.legendMom'), dashed: false },
+    { color: '#EFE4D6', label: t('fan.legendNotRecorded'), dashed: true },
   ];
   legendItems.forEach((item, index) => {
     const y = 88 + index * 34;
@@ -775,12 +780,12 @@ export function renderFanChartSvg(
   );
   const exportedAt = options.exportedAt ?? new Date();
   body.push(
-    `<text x="${W - 88}" y="${H - 31}" text-anchor="end" font-family="${SANS}" font-size="13" font-weight="600" fill="#8B7E6F">Exported ${escapeXml(formatLongDate(exportedAt))}</text>`,
+    `<text x="${W - 88}" y="${H - 31}" text-anchor="end" font-family="${SANS}" font-size="13" font-weight="600" fill="#8B7E6F">${escapeXml(t('client.exportedOn', { date: formatLongDate(exportedAt) }))}</text>`,
   );
 
   const fontStyle = options.fontCss ? `<style>${options.fontCss}</style>` : '';
   const svg = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Ancestor fan chart for ${escapeXml(displayName(data.focus))}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeXml(t('fan.aria', { name: displayName(data.focus) }))}">`,
     `<defs>${fontStyle}${defs.join('')}</defs>`,
     ...body,
     '</svg>',

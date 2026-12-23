@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { t } from '../shared/i18n';
 import type { FamilyProject } from '../shared/types';
 import { ApiError, api } from './api';
 
@@ -165,7 +166,7 @@ export function useEditorStore(projectId: string, initialProject: FamilyProject)
             updateSaveInfo({ ...saveInfoRef.current, state: 'conflict', error: error.message });
             return false;
           }
-          const message = error instanceof Error ? error.message : 'Saving failed.';
+          const message = error instanceof Error ? error.message : t('client.saveFailed');
           updateSaveInfo({ ...saveInfoRef.current, state: 'error', error: message });
           return false;
         }

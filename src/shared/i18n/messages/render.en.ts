@@ -1,0 +1,21 @@
+const render = {
+  'render.eyebrow': 'FAMILY TREE · ROOTLINE',
+  'render.legendLiving': 'Living',
+  'render.legendDeceased': 'Deceased',
+  'render.legendFemale': 'Female',
+  'render.legendMale': 'Male',
+  'render.people_one': '{count} person',
+  'render.people_other': '{count} people',
+  'render.generations_one': '{count} generation',
+  'render.generations_other': '{count} generations',
+  'render.living_one': '{count} living',
+  'render.living_other': '{count} living',
+  'render.deceased_one': '{count} deceased',
+  'render.deceased_other': '{count} deceased',
+  'render.subtitle': '{people} · {generations} · {living} · {deceased}',
+  'render.footerDrawn': 'Drawn with Rootline',
+  'render.toggleShow_one': 'Show {count} hidden person below {couple}',
+  'render.toggleShow_other': 'Show {count} hidden people below {couple}',
+  'render.toggleHide': 'Hide the children of {couple}',
+} as const;
+export default render;

@@ -22,6 +22,8 @@ import {
 import { TIMELINE_WIDTH, buildTimeline, timelineHeight } from '../shared/timeline';
 import { displayName, initialsOf } from '../shared/model';
 import { cardLifespan } from '../shared/dates';
+import { useI18n } from '../lib/locale';
+import type { MessageKey } from '../shared/i18n';
 
 interface ExportModalProps {
   project: FamilyProject;
@@ -34,24 +36,25 @@ interface ExportModalProps {
 
 interface FormatOption {
   id: ExportFormat;
-  title: string;
-  description: string;
+  titleKey: MessageKey;
+  descriptionKey: MessageKey;
   icon: IconName;
 }
 
 const FORMATS: FormatOption[] = [
-  { id: 'png', title: 'PNG image', description: 'Crisp, shareable image for screens, slides or printing.', icon: 'image' },
-  { id: 'pdf', title: 'PDF poster', description: 'One large-format page, ready to print or archive.', icon: 'fileText' },
-  { id: 'svg', title: 'SVG vector', description: 'Infinitely scalable and editable in design tools.', icon: 'code' },
+  { id: 'png', titleKey: 'export.formatPngTitle', descriptionKey: 'export.formatPngDesc', icon: 'image' },
+  { id: 'pdf', titleKey: 'export.formatPdfTitle', descriptionKey: 'export.formatPdfDesc', icon: 'fileText' },
+  { id: 'svg', titleKey: 'export.formatSvgTitle', descriptionKey: 'export.formatSvgDesc', icon: 'code' },
 ];
 
-const SCALES = [
-  { value: 1, label: '1×', hint: 'Standard' },
-  { value: 2, label: '2×', hint: 'High' },
-  { value: 3, label: '3×', hint: 'Maximum' },
+const SCALES: Array<{ value: number; label: string; hintKey: MessageKey }> = [
+  { value: 1, label: '1×', hintKey: 'export.scaleStandard' },
+  { value: 2, label: '2×', hintKey: 'export.scaleHigh' },
+  { value: 3, label: '3×', hintKey: 'export.scaleMaximum' },
 ];
 
 export function ExportModal({ project, layout, initialFanPersonId, onClose, onExported }: ExportModalProps) {
+  const { t, tp } = useI18n();
   const [view, setView] = useState<'tree' | 'fan' | 'timeline'>('tree');
   const [format, setFormat] = useState<ExportFormat>('png');
   const [scale, setScale] = useState(2);
@@ -138,23 +141,31 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
 
   const formatMetric = (id: ExportFormat): string => {
     const candidate = plans[id];
-    if (id === 'svg') return `${candidate.svgWidth.toLocaleString()} × ${candidate.svgHeight.toLocaleString()} units`;
+    if (id === 'svg') {
+      return t('export.metricUnits', {
+        width: candidate.svgWidth.toLocaleString(),
+        height: candidate.svgHeight.toLocaleString(),
+      });
+    }
     if (id === 'pdf') {
       const wIn = (candidate.pdfPageWidthPt / 72).toFixed(1);
       const hIn = (candidate.pdfPageHeightPt / 72).toFixed(1);
-      return `${wIn} × ${hIn} in · ~${Math.round(candidate.pdfDpi)} DPI`;
+      return t('export.metricPdf', { width: wIn, height: hIn, dpi: Math.round(candidate.pdfDpi) });
     }
-    return `${candidate.pixelWidth.toLocaleString()} × ${candidate.pixelHeight.toLocaleString()} px`;
+    return t('export.metricPng', {
+      width: candidate.pixelWidth.toLocaleString(),
+      height: candidate.pixelHeight.toLocaleString(),
+    });
   };
 
   const handleExport = async () => {
     if (busy) return;
     setBusy(true);
     setError(null);
-    setProgress('Preparing export…');
+    setProgress(t('export.preparing'));
     try {
       if (view === 'fan') {
-        if (!fanData) throw new Error('Choose a person to centre the fan chart first.');
+        if (!fanData) throw new Error(t('export.needPerson'));
         const result = await exportFanChart(
           fanData,
           { format, scale, includeChrome: false },
@@ -183,7 +194,7 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
       downloadBlob(result.blob, result.filename);
       onExported(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'The export could not be completed.');
+      setError(err instanceof Error ? err.message : t('export.failed'));
       setBusy(false);
     }
   };
@@ -191,27 +202,27 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
   const formatName = format === 'png' ? 'PNG' : format === 'pdf' ? 'PDF' : 'SVG';
   const exportLabel =
     view === 'fan'
-      ? `Export fan ${formatName}`
+      ? t('export.buttonFan', { format: formatName })
       : view === 'timeline'
-        ? `Export timeline ${formatName}`
-        : `Export ${formatName}`;
+        ? t('export.buttonTimeline', { format: formatName })
+        : t('export.buttonTree', { format: formatName });
 
   return (
     <Modal
       title={
         view === 'fan'
-          ? 'Export an ancestor fan chart'
+          ? t('export.titleFan')
           : view === 'timeline'
-            ? 'Export a life timeline'
-            : 'Export your family tree'
+            ? t('export.titleTimeline')
+            : t('export.titleTree')
       }
-      eyebrow={view === 'fan' ? 'ANCESTOR FAN' : view === 'timeline' ? 'LIFE TIMELINE' : 'KEEP A COPY'}
+      eyebrow={view === 'fan' ? t('export.eyebrowFan') : view === 'timeline' ? t('export.eyebrowTimeline') : t('export.eyebrowTree')}
       subtitle={
         view === 'fan'
-          ? 'Pick any person in the tree. We trace their parents, grandparents and earlier ancestors up every branch, then draw a keepsake fan with Dad’s side on the left and Mom’s side on the right.'
+          ? t('export.subtitleFan')
           : view === 'timeline'
-            ? 'Everyone with a recorded birth or death year lines up on one shared year axis: a dot when only one date is known, a bar from birth to death when both are.'
-            : 'Choose a format and quality. Everything is rendered right here in your browser — nothing leaves your server.'
+            ? t('export.subtitleTimeline')
+            : t('export.subtitleTree')
       }
       onClose={onClose}
       size="lg"
@@ -219,7 +230,7 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
       className="export-modal"
     >
       <div className="export-body">
-        <div className="export-view-tabs" role="tablist" aria-label="What to export">
+        <div className="export-view-tabs" role="tablist" aria-label={t('export.tabsAria')}>
           <button
             type="button"
             role="tab"
@@ -233,7 +244,7 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
             disabled={busy}
           >
             <Icon name="focus" size={16} />
-            Whole family tree
+            {t('export.tabTree')}
           </button>
           <button
             type="button"
@@ -248,7 +259,7 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
             disabled={busy}
           >
             <Icon name="sparkles" size={16} />
-            Ancestor fan chart
+            {t('export.tabFan')}
           </button>
           <button
             type="button"
@@ -263,21 +274,27 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
             disabled={busy}
           >
             <Icon name="calendar" size={16} />
-            Life timeline
+            {t('export.tabTimeline')}
           </button>
         </div>
 
         {view === 'timeline' && (
           <fieldset className="export-fieldset">
-            <legend className="field-label">What goes on the timeline</legend>
+            <legend className="field-label">{t('export.timelineLegend')}</legend>
             <div className="fan-summary" data-testid="timeline-summary">
               {timelineData.entries.length === 0
-                ? 'No birth or death years recorded yet — add a year to someone in the tree and they will line up here.'
-                : `${timelineData.datedPeople} of ${timelineData.totalPeople} people have a birth or death year · ${timelineData.minYear}–${timelineData.maxYear} · ${timelineData.lifespans} lifespan${timelineData.lifespans === 1 ? '' : 's'} (bar) and ${timelineData.birthOnly + timelineData.deathOnly} single date${timelineData.birthOnly + timelineData.deathOnly === 1 ? '' : 's'} (dot)`}
+                ? t('export.timelineEmpty')
+                : tp('export.timelineSummary', timelineData.datedPeople, {
+                    total: timelineData.totalPeople,
+                    min: timelineData.minYear,
+                    max: timelineData.maxYear,
+                    lifespans: tp('timeline.lifespan', timelineData.lifespans),
+                    singles: tp('timeline.singleDate', timelineData.birthOnly + timelineData.deathOnly),
+                  })}
             </div>
             {timelineData.entries.length === 0 && (
               <p className="export-note export-note--tight">
-                Add birth or death years to people in the editor, then come back to export the timeline.
+                {t('export.timelineEmptyNote')}
               </p>
             )}
           </fieldset>
@@ -285,7 +302,7 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
 
         {view === 'fan' && (
           <fieldset className="export-fieldset fan-export-fieldset">
-            <legend className="field-label">Person at the centre</legend>
+            <legend className="field-label">{t('export.fanPersonCentre')}</legend>
             <div className="fan-picker">
               <div className="fan-picker-field">
                 <Icon name="search" size={17} />
@@ -295,9 +312,9 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
                   aria-expanded={pickerOpen}
                   aria-controls="fan-person-list"
                   aria-autocomplete="list"
-                  aria-label="Person at the centre"
+                  aria-label={t('export.fanPersonCentre')}
                   data-testid="fan-person-input"
-                  placeholder="Search a person by name…"
+                  placeholder={t('export.fanSearchPlaceholder')}
                   autoComplete="off"
                   value={personQuery}
                   onChange={(event) => {
@@ -339,7 +356,7 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
                   onMouseDown={(event) => event.preventDefault()}
                 >
                   {filteredPeople.length === 0 ? (
-                    <div className="fan-picker-empty">No people match “{personQuery.trim()}”.</div>
+                    <div className="fan-picker-empty">{t('export.fanNoMatch', { query: personQuery.trim() })}</div>
                   ) : (
                     filteredPeople.map((person) => (
                       <button
@@ -369,13 +386,21 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
                 {focusPerson
                   ? fanData
                     ? fanData.generations === 0
-                      ? 'No recorded parents yet — the fan will show this person at the centre.'
-                      : `${fanData.generations} generation${fanData.generations === 1 ? '' : 's'} above · ${fanData.totalAncestors} ancestor${fanData.totalAncestors === 1 ? '' : 's'}${fanData.truncated ? ' · deepest branches capped' : ''}`
-                    : 'Search and pick a person from the list.'
-                  : 'Search and pick a person from the list.'}
+                      ? t('export.fanNoParents')
+                      : fanData.truncated
+                        ? t('export.fanSummaryCapped', {
+                            generations: tp('fan.generation', fanData.generations),
+                            ancestors: tp('fan.ancestor', fanData.totalAncestors),
+                          })
+                        : t('export.fanSummary', {
+                            generations: tp('fan.generation', fanData.generations),
+                            ancestors: tp('fan.ancestor', fanData.totalAncestors),
+                          })
+                    : t('export.fanPickPerson')
+                  : t('export.fanPickPerson')}
               </div>
               <label className="fan-depth-control">
-                <span>Generations</span>
+                <span>{t('export.fanGenerations')}</span>
                 <select
                   data-testid="fan-depth-select"
                   value={fanGenerations === 'all' ? 'all' : String(fanGenerations)}
@@ -386,7 +411,7 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
                   }}
                   disabled={busy}
                 >
-                  <option value="all">All ancestors</option>
+                  <option value="all">{t('export.fanAllAncestors')}</option>
                   {[1, 2, 3, 4, 5, 6, 7, 8].map((count) => (
                     <option key={count} value={count}>
                       {count}
@@ -400,8 +425,8 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
         )}
 
         <fieldset className="export-fieldset">
-          <legend className="field-label">Format</legend>
-          <div className="format-grid" role="radiogroup" aria-label="Export format">
+          <legend className="field-label">{t('export.formatLegend')}</legend>
+          <div className="format-grid" role="radiogroup" aria-label={t('export.formatAria')}>
             {FORMATS.map((option) => {
               const active = format === option.id;
               return (
@@ -422,8 +447,8 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
                     <Icon name={option.icon} size={22} />
                   </span>
                   <span className="format-info">
-                    <strong>{option.title}</strong>
-                    <small>{option.description}</small>
+                    <strong>{t(option.titleKey)}</strong>
+                    <small>{t(option.descriptionKey)}</small>
                     <span className="format-metric" data-testid={`metric-${option.id}`}>
                       {formatMetric(option.id)}
                     </span>
@@ -440,10 +465,10 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
         {format !== 'svg' && (
           <fieldset className="export-fieldset">
             <legend className="field-label">
-              {view === 'tree' ? (format === 'pdf' ? 'Poster image quality' : 'Resolution') : 'Image quality'}
+              {view === 'tree' ? (format === 'pdf' ? t('export.posterQuality') : t('export.resolution')) : t('export.imageQuality')}
             </legend>
             <div className="scale-row">
-              <div className="segmented segmented--scale" role="radiogroup" aria-label="Export resolution">
+              <div className="segmented segmented--scale" role="radiogroup" aria-label={t('export.resolutionAria')}>
                 {SCALES.map((option) => (
                   <button
                     key={option.value}
@@ -455,13 +480,13 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
                     disabled={busy}
                   >
                     <strong>{option.label}</strong>
-                    <small>{option.hint}</small>
+                    <small>{t(option.hintKey)}</small>
                   </button>
                 ))}
               </div>
               <div className="export-metric-box">
                 <span className="export-metric-label">
-                  {format === 'pdf' ? 'Poster size' : 'Final image'}
+                  {format === 'pdf' ? t('export.posterSize') : t('export.finalImage')}
                 </span>
                 <strong data-testid="export-plan-metric">{formatMetric(format)}</strong>
               </div>
@@ -470,13 +495,13 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
               <div className="notice notice--warm" role="status">
                 <Icon name="info" size={17} />
                 <div>
-                  <strong>Resolution adjusted to {plan.effectiveScale.toFixed(2)}×</strong>
+                  <strong>{t('export.cappedTitle', { scale: plan.effectiveScale.toFixed(2) })}</strong>
                   <p>
-                    {plan.pixelWidth.toLocaleString()} × {plan.pixelHeight.toLocaleString()} px is the largest this
-                    browser can encode safely for a tree this size.
-                    {limits.label === 'ios'
-                      ? ' iPhone and iPad Safari use a smaller canvas limit — for maximum resolution, export from a desktop browser or choose SVG.'
-                      : ' Choose SVG if you need unlimited detail.'}
+                    {t('export.cappedBody', {
+                      width: plan.pixelWidth.toLocaleString(),
+                      height: plan.pixelHeight.toLocaleString(),
+                    })}{' '}
+                    {limits.label === 'ios' ? t('export.cappedIos') : t('export.cappedSvg')}
                   </p>
                 </div>
               </div>
@@ -487,14 +512,14 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
         {view === 'tree' && (
         <div className="export-option-row">
           <div className="export-option-text">
-            <strong>Poster framing</strong>
-            <span>Include the family name, legend, export date and footer around the tree.</span>
+            <strong>{t('export.framing')}</strong>
+            <span>{t('export.framingHint')}</span>
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={includeChrome}
-            aria-label="Include title, legend and footer"
+            aria-label={t('export.framingAria')}
             className={`switch ${includeChrome ? 'is-on' : ''}`}
             onClick={() => setIncludeChrome((value) => !value)}
             disabled={busy}
@@ -507,27 +532,27 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
         <p className="export-note">
           {view === 'fan'
             ? format === 'pdf'
-              ? 'PDF exports as one landscape fan-chart page at print quality. Print with “fit to page” for A4 or Letter.'
+              ? t('export.fanNotePdf')
               : format === 'svg'
-                ? 'SVG keeps every arc, label, photo and dashed placeholder as vectors. Fonts and photos are embedded.'
-                : 'PNG files include the warm paper background, dotted texture, side legend and footer. Choose 2× or 3× for a crisp keepsake print.'
+                ? t('export.fanNoteSvg')
+                : t('export.fanNotePng')
             : view === 'timeline'
               ? format === 'pdf'
-                ? 'PDF exports as one tall timeline page at print quality. Print with “fit to page” for A4 or Letter.'
+                ? t('export.timelineNotePdf')
                 : format === 'svg'
-                  ? 'SVG keeps every bar, dot, year label and grid line as vectors. Fonts are embedded.'
-                  : 'PNG files include the warm paper background, year grid, legend and footer. Tall timelines are capped to what the browser can encode — SVG has no limit.'
+                  ? t('export.timelineNoteSvg')
+                  : t('export.timelineNotePng')
               : format === 'pdf'
-                ? 'PDF exports as one large poster page (up to 200 inches) at print quality. Print with “fit to page” for A4 or Letter.'
+                ? t('export.treeNotePdf')
                 : format === 'svg'
-                  ? 'SVG keeps every line, colour and letter as vectors. Fonts and photos are embedded, and some design tools may edit the text.'
-                  : 'PNG files have a warm paper background and work anywhere. For very large trees, export at 2× or 3× for sharper zooming.'}
+                  ? t('export.treeNoteSvg')
+                  : t('export.treeNotePng')}
         </p>
 
         {busy && (
           <div className="export-progress" role="status" aria-live="polite">
             <span className="spinner" aria-hidden="true" />
-            <span>{progress || 'Rendering…'}</span>
+            <span>{progress || t('export.rendering')}</span>
           </div>
         )}
 
@@ -535,7 +560,7 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
           <div className="notice notice--error" role="alert">
             <Icon name="alert" size={18} />
             <div>
-              <strong>Export did not finish</strong>
+              <strong>{t('export.errorTitle')}</strong>
               <p>{error}</p>
             </div>
           </div>
@@ -544,7 +569,7 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
 
       <div className="modal-actions export-actions">
         <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>
-          Cancel
+          {t('common.cancel')}
         </button>
         <button
           type="button"
@@ -554,7 +579,7 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
           data-testid="export-submit"
         >
           {busy ? <span className="spinner spinner--sm" aria-hidden="true" /> : <Icon name="download" size={18} />}
-          {busy ? 'Exporting…' : exportLabel}
+          {busy ? t('export.exporting') : exportLabel}
         </button>
       </div>
     </Modal>

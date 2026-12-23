@@ -4,6 +4,7 @@ import { LibraryPage } from './pages/LibraryPage';
 import { EditorPage } from './pages/EditorPage';
 import { BrandMark } from './components/BrandMark';
 import { Icon } from './components/Icon';
+import { useI18n } from './lib/locale';
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
   state = { hasError: false };
@@ -18,41 +19,44 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { hasError: bo
 
   render() {
     if (!this.state.hasError) return this.props.children;
-    return (
-      <div className="problem-page">
-        <div className="problem-card">
-          <BrandMark size={46} />
-          <p className="eyebrow">UNEXPECTED ERROR</p>
-          <h1>Something went wrong in the interface</h1>
-          <p>
-            Your saved trees are safe on the server. Reload Rootline to continue — any edits that had not been saved
-            yet may need to be entered again.
-          </p>
-          <div className="problem-actions">
-            <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>
-              <Icon name="refresh" size={18} /> Reload Rootline
-            </button>
-            <a href="/" className="btn btn-soft">
-              <Icon name="arrowLeft" size={18} /> Back to projects
-            </a>
-          </div>
-        </div>
-      </div>
-    );
+    return <ErrorFallback />;
   }
 }
 
-function NotFoundPage() {
+function ErrorFallback() {
+  const { t } = useI18n();
   return (
     <div className="problem-page">
       <div className="problem-card">
         <BrandMark size={46} />
-        <p className="eyebrow">404 · PAGE NOT FOUND</p>
-        <h1>This branch doesn’t lead anywhere</h1>
-        <p>The page may have moved, or the link is incomplete. Your family archives are waiting in the library.</p>
+        <p className="eyebrow">{t('app.errorEyebrow')}</p>
+        <h1>{t('app.errorTitle')}</h1>
+        <p>{t('app.errorBody')}</p>
+        <div className="problem-actions">
+          <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>
+            <Icon name="refresh" size={18} /> {t('app.errorReload')}
+          </button>
+          <a href="/" className="btn btn-soft">
+            <Icon name="arrowLeft" size={18} /> {t('app.errorBack')}
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function NotFoundPage() {
+  const { t } = useI18n();
+  return (
+    <div className="problem-page">
+      <div className="problem-card">
+        <BrandMark size={46} />
+        <p className="eyebrow">{t('app.notFoundEyebrow')}</p>
+        <h1>{t('app.notFoundTitle')}</h1>
+        <p>{t('app.notFoundBody')}</p>
         <div className="problem-actions">
           <Link to="/" className="btn btn-primary">
-            <Icon name="folder" size={18} /> Go to my projects
+            <Icon name="folder" size={18} /> {t('app.notFoundAction')}
           </Link>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Icon } from './Icon';
+import { useI18n } from '../lib/locale';
 
 export interface ToastData {
   id: number;
@@ -24,6 +25,7 @@ interface ToastProps {
 }
 
 export function Toast({ toast, onDismiss }: ToastProps) {
+  const { t } = useI18n();
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(onDismiss, toast.tone === 'error' ? 7500 : toast.actionLabel ? 6500 : 4200);
@@ -57,7 +59,7 @@ export function Toast({ toast, onDismiss }: ToastProps) {
           {toast.actionLabel}
         </button>
       )}
-      <button type="button" className="toast-close" onClick={onDismiss} aria-label="Dismiss notification">
+      <button type="button" className="toast-close" onClick={onDismiss} aria-label={t('common.dismissNotification')}>
         <Icon name="x" size={15} />
       </button>
     </div>

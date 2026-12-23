@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { FamilyProject, Gender, PersonInput, RelationKind } from '../shared/types';
-import { GENDER_LABELS, GENDERS } from '../shared/types';
+import { GENDERS } from '../shared/types';
 import { displayName, shortName } from '../shared/model';
 import { lifespanText } from '../shared/dates';
 import { getPartnerLinks, linkCandidates, parentUnionOf, type LinkKind } from '../shared/ops';
 import { Modal } from './Modal';
 import { Avatar } from './Avatar';
 import { Icon } from './Icon';
+import { useI18n } from '../lib/locale';
+import type { MessageKey } from '../shared/i18n';
 
 export type AddKind = 'standalone' | RelationKind;
 
@@ -28,11 +30,31 @@ const GENDER_SYMBOL: Record<Gender, string> = {
   male: '♂',
 };
 
-const COPY: Record<AddKind, { eyebrow: string; cta: string; linkCta: string; newTitle: string }> = {
-  standalone: { eyebrow: 'A NEW CHAPTER', cta: 'Add person', linkCta: 'Link person', newTitle: 'Add a person' },
-  partner: { eyebrow: 'GROW THE FAMILY', cta: 'Add partner', linkCta: 'Link as partner', newTitle: 'Add a partner' },
-  child: { eyebrow: 'GROW THE FAMILY', cta: 'Add child', linkCta: 'Link as child', newTitle: 'Add children' },
-  parent: { eyebrow: 'GROW THE FAMILY', cta: 'Add parent', linkCta: 'Link as parent', newTitle: 'Add a parent' },
+const COPY: Record<AddKind, { eyebrow: MessageKey; cta: MessageKey; linkCta: MessageKey; newTitle: MessageKey }> = {
+  standalone: {
+    eyebrow: 'relations.eyebrowNewChapter',
+    cta: 'relations.ctaAddPerson',
+    linkCta: 'relations.linkCtaLinkPerson',
+    newTitle: 'relations.titleAddPerson',
+  },
+  partner: {
+    eyebrow: 'relations.eyebrowGrowFamily',
+    cta: 'relations.ctaAddPartner',
+    linkCta: 'relations.linkCtaLinkAsPartner',
+    newTitle: 'relations.titleAddPartner',
+  },
+  child: {
+    eyebrow: 'relations.eyebrowGrowFamily',
+    cta: 'relations.ctaAddChild',
+    linkCta: 'relations.linkCtaLinkAsChild',
+    newTitle: 'relations.titleAddChildren',
+  },
+  parent: {
+    eyebrow: 'relations.eyebrowGrowFamily',
+    cta: 'relations.ctaAddParent',
+    linkCta: 'relations.linkCtaLinkAsParent',
+    newTitle: 'relations.titleAddParent',
+  },
 };
 
 interface ChildDraft {
@@ -52,9 +74,11 @@ function normalizeText(value: string): string {
 }
 
 export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }: AddRelationModalProps) {
+  const { t, tp } = useI18n();
   const anchor = anchorId ? project.people.find((p) => p.id === anchorId) : undefined;
   const isStandalone = kind === 'standalone';
   const supportsLink = !isStandalone;
+  const genderLabel = (option: Gender) => t(option === 'female' ? 'common.genderFemale' : 'common.genderMale');
 
   const partnerOptions = useMemo(() => {
     if (!anchor || kind !== 'child') return [];
@@ -185,7 +209,7 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
     event.preventDefault();
     if (isChildBatch) {
       if (readyChildRows.length === 0) {
-        setError("Enter at least one child's name.");
+        setError(t('relations.errorChildNameRequired'));
         rowRefs.current.get(childRows[0]?.key ?? 0)?.focus();
         return;
       }
@@ -207,7 +231,7 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
       return;
     }
     if (!givenName.trim() && !familyName.trim()) {
-      setError('Please enter at least a given name or a family name.');
+      setError(t('relations.errorNameRequired'));
       givenRef.current?.focus();
       return;
     }
@@ -231,7 +255,7 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
   const submitLink = (event: FormEvent) => {
     event.preventDefault();
     if (!linkSelectedId) {
-      setError('Choose an existing person to link.');
+      setError(t('relations.errorChoosePerson'));
       return;
     }
     const result = onSubmit({
@@ -243,34 +267,47 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
     if (result) setError(result);
   };
 
-  const copy = COPY[kind];
+  const copy = {
+    eyebrow: t(COPY[kind].eyebrow),
+    cta: t(COPY[kind].cta),
+    linkCta: t(COPY[kind].linkCta),
+    newTitle: t(COPY[kind].newTitle),
+  };
   const title =
     isStandalone || !anchor
       ? copy.newTitle
       : kind === 'partner'
-        ? `Add a partner to ${shortName(anchor)}`
+        ? t('relations.titleAddPartnerTo', { name: shortName(anchor) })
         : kind === 'child'
-          ? `Add ${mode === 'new' ? 'children' : 'a child'} to ${shortName(anchor)}`
-          : `Add a parent to ${shortName(anchor)}`;
+          ? t(mode === 'new' ? 'relations.titleAddChildrenTo' : 'relations.titleAddChildTo', {
+              name: shortName(anchor),
+            })
+          : t('relations.titleAddParentTo', { name: shortName(anchor) });
 
   let subtitle: string;
   if (isStandalone || !anchor) {
-    subtitle = 'Start with someone you know — a parent, a grandparent, or yourself. You can add more people in a moment.';
+    subtitle = t('relations.subtitleStandalone');
   } else if (kind === 'partner') {
-    subtitle = `A partner sits beside ${shortName(anchor)}. You can add children to the couple afterwards.`;
+    subtitle = t('relations.subtitlePartner', { name: shortName(anchor) });
   } else if (kind === 'child') {
     const partnerName = partnerOptions[0]?.name ?? '';
     subtitle = partnerOptions.length > 0
-      ? `Add one or several children below ${shortName(anchor)} and ${partnerName}. The other parent is preselected — names and sex are enough, and you can edit each child separately later.`
-      : `Add one or several children below ${shortName(anchor)}. Names and sex are enough; dates, photos and notes can be added afterwards.`;
+      ? t('relations.subtitleChildWithPartner', { name: shortName(anchor), partner: partnerName })
+      : t('relations.subtitleChild', { name: shortName(anchor) });
   } else if (existingParents.length === 1) {
-    subtitle = `${shortName(anchor)} already has one parent, ${shortName(existingParents[0])}. This adds a second parent beside them.`;
+    subtitle = t('relations.subtitleParentSecond', {
+      name: shortName(anchor),
+      parent: shortName(existingParents[0]),
+    });
   } else {
-    subtitle = `The new parent appears above ${shortName(anchor)}.`;
+    subtitle = t('relations.subtitleParent', { name: shortName(anchor) });
   }
 
   const activeCta = mode === 'link' ? copy.linkCta : copy.cta;
-  const batchCta = readyChildRows.length > 1 ? `Add ${readyChildRows.length} children` : 'Add child';
+  const batchCta =
+    readyChildRows.length > 1
+      ? tp('relations.addChildrenBatch', readyChildRows.length)
+      : t('relations.ctaAddChild');
 
   return (
     <Modal
@@ -282,7 +319,7 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
       className="add-modal"
     >
       {supportsLink && (
-        <div className="mode-tabs" role="tablist" aria-label="How would you like to add this person?">
+        <div className="mode-tabs" role="tablist" aria-label={t('relations.modeTabsAria')}>
           <button
             type="button"
             role="tab"
@@ -290,7 +327,7 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
             className={`mode-tab ${mode === 'new' ? 'is-active' : ''}`}
             onClick={() => setMode('new')}
           >
-            <Icon name="userPlus" size={17} /> New person
+            <Icon name="userPlus" size={17} /> {t('relations.tabNewPerson')}
           </button>
           <button
             type="button"
@@ -299,7 +336,7 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
             className={`mode-tab ${mode === 'link' ? 'is-active' : ''}`}
             onClick={() => setMode('link')}
           >
-            <Icon name="focus" size={17} /> Link existing person
+            <Icon name="focus" size={17} /> {t('relations.tabLinkExisting')}
           </button>
         </div>
       )}
@@ -308,7 +345,7 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
         <form className="relation-form relation-form--children" onSubmit={submitNew} noValidate>
           {anchor && partnerOptions.length > 0 ? (
             <label className="field field--full">
-              <span className="field-label">Other parent</span>
+              <span className="field-label">{t('relations.otherParent')}</span>
               <select
                 className="input select"
                 value={otherParentId}
@@ -316,25 +353,24 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
               >
                 {partnerOptions.map((option) => (
                   <option key={option.id} value={option.id}>
-                    With {option.name}
+                    {t('relations.withPerson', { name: option.name })}
                   </option>
                 ))}
-                <option value="">No second parent — single parent</option>
+                <option value="">{t('relations.noSecondParent')}</option>
               </select>
-              <span className="field-hint">Preselected from {shortName(anchor)}’s partner — change it if needed.</span>
+              <span className="field-hint">{t('relations.otherParentPreselectedHint', { name: shortName(anchor) })}</span>
             </label>
           ) : (
             anchor && (
               <div className="field-static">
-                <Icon name="info" size={15} /> {shortName(anchor)} has no partner in the tree yet, so these will be
-                single-parent children.
+                <Icon name="info" size={15} /> {t('relations.noPartnerBatchHint', { name: shortName(anchor) })}
               </div>
             )
           )}
 
           <label className="field field--full">
             <span className="field-label">
-              Family name <em>optional · used for all</em>
+              {t('relations.familyName')} <em>{t('relations.optionalUsedForAll')}</em>
             </span>
             <input
               className="input"
@@ -344,15 +380,15 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
                 setFamilyTouched(true);
                 if (error) setError(null);
               }}
-              placeholder="e.g. Rossi"
+              placeholder={t('relations.placeholderFamilyName')}
               maxLength={120}
               autoComplete="off"
             />
           </label>
 
           <div className="child-rows-head">
-            <span className="field-label">Children</span>
-            <span className="child-rows-hint">Names and sex are enough now — edit each child later.</span>
+            <span className="field-label">{t('relations.children')}</span>
+            <span className="child-rows-hint">{t('relations.childrenHint')}</span>
           </div>
 
           <div className="child-rows">
@@ -368,13 +404,13 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
                   className="input child-row-name"
                   value={row.givenName}
                   onChange={(event) => updateChildRow(row.key, { givenName: event.target.value })}
-                  placeholder={index === 0 ? 'First child’s name' : 'Another child’s name'}
-                  aria-label={`Child ${index + 1} name`}
+                  placeholder={index === 0 ? t('relations.childNamePlaceholderFirst') : t('relations.childNamePlaceholderOther')}
+                  aria-label={t('relations.childNameAria', { number: index + 1 })}
                   maxLength={120}
                   autoComplete="off"
                   data-autofocus={index === 0 ? 'true' : undefined}
                 />
-                <div className="segmented segmented--sex" role="group" aria-label={`Child ${index + 1} sex`}>
+                <div className="segmented segmented--sex" role="group" aria-label={t('relations.childSexAria', { number: index + 1 })}>
                   {GENDERS.map((option) => (
                     <button
                       key={option}
@@ -384,15 +420,15 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
                       onClick={() => updateChildRow(row.key, { gender: option })}
                     >
                       <span className="gender-symbol">{GENDER_SYMBOL[option]}</span>
-                      {GENDER_LABELS[option]}
+                      {genderLabel(option)}
                     </button>
                   ))}
                 </div>
                 <button
                   type="button"
                   className="icon-btn child-row-remove"
-                  aria-label={`Remove child ${index + 1}`}
-                  title="Remove this row"
+                  aria-label={t('relations.removeChildAria', { number: index + 1 })}
+                  title={t('relations.removeRowTitle')}
                   disabled={childRows.length === 1}
                   onClick={() => removeChildRow(row.key)}
                 >
@@ -408,11 +444,10 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
             onClick={addChildRow}
             disabled={childRows.length >= MAX_CHILD_ROWS}
           >
-            <Icon name="plus" size={16} /> Add another child
+            <Icon name="plus" size={16} /> {t('relations.addAnotherChild')}
           </button>
           <p className="field-hint">
-            Leave a row empty to skip it. Each child is added separately below {anchor ? shortName(anchor) : 'the parent'} and
-            can have dates, a photo and notes edited afterwards.
+            {t('relations.childBatchHint', { name: anchor ? shortName(anchor) : t('relations.theParent') })}
           </p>
 
           {error && (
@@ -423,7 +458,7 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
 
           <div className="modal-actions">
             <button type="button" className="btn btn-ghost" onClick={onClose}>
-              Cancel
+              {t('common.cancel')}
             </button>
             <button type="submit" className="btn btn-primary">
               <Icon name="plus" size={18} /> {batchCta}
@@ -434,7 +469,7 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
         <form className="relation-form" onSubmit={submitNew} noValidate>
           <div className="form-grid">
             <label className="field">
-              <span className="field-label">Given names</span>
+              <span className="field-label">{t('relations.givenNames')}</span>
               <input
                 ref={givenRef}
                 className="input"
@@ -443,14 +478,14 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
                   setGivenName(event.target.value);
                   if (error) setError(null);
                 }}
-                placeholder="e.g. Elena Maria"
+                placeholder={t('relations.placeholderGivenName')}
                 maxLength={120}
                 autoComplete="off"
                 data-autofocus="true"
               />
             </label>
             <label className="field">
-              <span className="field-label">Family name</span>
+              <span className="field-label">{t('relations.familyName')}</span>
               <input
                 className="input"
                 value={familyName}
@@ -459,7 +494,7 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
                   setFamilyTouched(true);
                   if (error) setError(null);
                 }}
-                placeholder="e.g. Rossi"
+                placeholder={t('relations.placeholderFamilyName')}
                 maxLength={120}
                 autoComplete="off"
               />
@@ -468,7 +503,7 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
 
           {kind === 'child' && anchor && (
             <label className="field field--full">
-              <span className="field-label">Other parent</span>
+              <span className="field-label">{t('relations.otherParent')}</span>
               {partnerOptions.length > 0 ? (
                 <select
                   className="input select"
@@ -477,22 +512,22 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
                 >
                   {partnerOptions.map((option) => (
                     <option key={option.id} value={option.id}>
-                      With {option.name}
+                      {t('relations.withPerson', { name: option.name })}
                     </option>
                   ))}
-                  <option value="">No second parent — single parent</option>
+                  <option value="">{t('relations.noSecondParent')}</option>
                 </select>
               ) : (
                 <div className="field-static">
-                  <Icon name="info" size={15} /> {shortName(anchor)} has no partner in the tree yet, so this will be a single-parent family.
+                  <Icon name="info" size={15} /> {t('relations.noPartnerSingleHint', { name: shortName(anchor) })}
                 </div>
               )}
             </label>
           )}
 
           <fieldset className="field field--full fieldset">
-            <legend className="field-label">Sex</legend>
-            <div className="segmented segmented--gender" role="group" aria-label="Sex">
+            <legend className="field-label">{t('relations.sex')}</legend>
+            <div className="segmented segmented--gender" role="group" aria-label={t('relations.sex')}>
               {GENDERS.map((option) => (
                 <button
                   key={option}
@@ -502,15 +537,15 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
                   onClick={() => setGender(option)}
                 >
                   <span className="gender-symbol">{GENDER_SYMBOL[option]}</span>
-                  {GENDER_LABELS[option]}
+                  {genderLabel(option)}
                 </button>
               ))}
             </div>
           </fieldset>
 
           <fieldset className="field field--full fieldset">
-            <legend className="field-label">Life status</legend>
-            <div className="status-toggle" role="group" aria-label="Life status">
+            <legend className="field-label">{t('relations.lifeStatus')}</legend>
+            <div className="status-toggle" role="group" aria-label={t('relations.lifeStatus')}>
               <button
                 type="button"
                 className={`status-option status-option--living ${!deceased ? 'is-active' : ''}`}
@@ -522,8 +557,8 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
               >
                 <span className="status-dot status-dot--living" />
                 <span>
-                  <strong>Living</strong>
-                  <small>Shown in green</small>
+                  <strong>{t('relations.living')}</strong>
+                  <small>{t('relations.livingHint')}</small>
                 </span>
               </button>
               <button
@@ -534,8 +569,8 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
               >
                 <span className="status-dot status-dot--deceased" />
                 <span>
-                  <strong>Deceased</strong>
-                  <small>Shown in rose</small>
+                  <strong>{t('relations.deceased')}</strong>
+                  <small>{t('relations.deceasedHint')}</small>
                 </span>
               </button>
             </div>
@@ -544,13 +579,13 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
           <div className="form-grid">
             <label className={`field ${!deceased ? 'field--full' : ''}`}>
               <span className="field-label">
-                Birth date <em>optional</em>
+                {t('relations.birthDate')} <em>{t('relations.optional')}</em>
               </span>
               <input
                 className="input"
                 value={birthDate}
                 onChange={(event) => setBirthDate(event.target.value)}
-                placeholder="1952 or 1952-04-12"
+                placeholder={t('relations.birthDatePlaceholder')}
                 maxLength={60}
                 autoComplete="off"
               />
@@ -558,20 +593,20 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
             {deceased && (
               <label className="field">
                 <span className="field-label">
-                  Death date <em>optional</em>
+                  {t('relations.deathDate')} <em>{t('relations.optional')}</em>
                 </span>
                 <input
                   className="input"
                   value={deathDate}
                   onChange={(event) => setDeathDate(event.target.value)}
-                  placeholder="2021 or 2021-03-08"
+                  placeholder={t('relations.deathDatePlaceholder')}
                   maxLength={60}
                   autoComplete="off"
                 />
               </label>
             )}
           </div>
-          <p className="field-hint">Dates are flexible — a year is enough, or use YYYY-MM-DD for exact dates.</p>
+          <p className="field-hint">{t('relations.datesHint')}</p>
 
           {error && (
             <p className="form-error" role="alert">
@@ -581,7 +616,7 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
 
           <div className="modal-actions">
             <button type="button" className="btn btn-ghost" onClick={onClose}>
-              Cancel
+              {t('common.cancel')}
             </button>
             <button type="submit" className="btn btn-primary">
               <Icon name="plus" size={18} /> {copy.cta}
@@ -592,7 +627,7 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
         <form className="relation-form" onSubmit={submitLink} noValidate>
           {anchor && kind === 'child' && partnerOptions.length > 0 && (
             <label className="field field--full">
-              <span className="field-label">Other parent</span>
+              <span className="field-label">{t('relations.otherParent')}</span>
               <select
                 className="input select"
                 value={otherParentId}
@@ -600,17 +635,17 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
               >
                 {partnerOptions.map((option) => (
                   <option key={option.id} value={option.id}>
-                    With {option.name}
+                    {t('relations.withPerson', { name: option.name })}
                   </option>
                 ))}
-                <option value="">No second parent — single parent</option>
+                <option value="">{t('relations.noSecondParent')}</option>
               </select>
             </label>
           )}
 
           <div className="field field--full">
             <label className="field-label" htmlFor="link-search">
-              Find someone already in this tree
+              {t('relations.findExistingLabel')}
             </label>
             <div className="search-input search-input--modal">
               <Icon name="search" size={17} />
@@ -623,29 +658,29 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
                   setLinkQuery(event.target.value);
                   if (error) setError(null);
                 }}
-                placeholder="Search by name…"
+                placeholder={t('relations.searchPlaceholder')}
                 autoComplete="off"
                 data-autofocus="true"
               />
             </div>
           </div>
 
-          <div className="picker-list" role="listbox" aria-label="People available to link">
+          <div className="picker-list" role="listbox" aria-label={t('relations.pickerAria')}>
             {candidates.length === 0 ? (
               <div className="picker-empty">
                 <Icon name="info" size={18} />
                 <span>
                   {kind === 'partner'
-                    ? 'No one in this tree can be linked as a partner of this person. Add a new person instead.'
+                    ? t('relations.emptyPartner')
                     : kind === 'child'
-                      ? 'No eligible people right now — someone linked as a child must not already have parents, and cannot be a partner or ancestor of the parents.'
-                      : 'No eligible people right now. Add a new person instead.'}
+                      ? t('relations.emptyChild')
+                      : t('relations.emptyParent')}
                 </span>
               </div>
             ) : filteredCandidates.length === 0 ? (
               <div className="picker-empty">
                 <Icon name="search" size={18} />
-                <span>No one matches “{linkQuery.trim()}”.</span>
+                <span>{t('relations.noMatch', { query: linkQuery.trim() })}</span>
               </div>
             ) : (
               filteredCandidates.map((person) => {
@@ -678,8 +713,15 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
 
           {selectedLinkPerson && (
             <p className="link-note">
-              <Icon name="info" size={15} /> You are linking <strong>{displayName(selectedLinkPerson)}</strong> as{' '}
-              {kind === 'partner' ? 'a partner' : kind === 'child' ? 'a child' : 'a parent'} without creating a new person.
+              <Icon name="info" size={15} /> {t('relations.linkNotePrefix')}{' '}
+              <strong>{displayName(selectedLinkPerson)}</strong>{' '}
+              {t(
+                kind === 'partner'
+                  ? 'relations.linkNoteAsPartner'
+                  : kind === 'child'
+                    ? 'relations.linkNoteAsChild'
+                    : 'relations.linkNoteAsParent',
+              )}
             </p>
           )}
 
@@ -691,7 +733,7 @@ export function AddRelationModal({ project, kind, anchorId, onClose, onSubmit }:
 
           <div className="modal-actions">
             <button type="button" className="btn btn-ghost" onClick={onClose}>
-              Cancel
+              {t('common.cancel')}
             </button>
             <button type="submit" className="btn btn-primary" disabled={!linkSelectedId}>
               <Icon name="check" size={18} /> {activeCta}
