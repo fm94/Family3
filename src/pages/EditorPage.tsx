@@ -10,7 +10,13 @@ import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom';
 import type { FamilyProject, RelationKind } from '../shared/types';
 import { displayName, shortName } from '../shared/model';
 import { formatClock } from '../shared/dates';
-import { buildLayout, layoutTopologyKey, type FamilyLayout } from '../shared/layout';
+import {
+  LAYOUT_MODES,
+  buildLayout,
+  layoutTopologyKey,
+  type FamilyLayout,
+  type LayoutMode,
+} from '../shared/layout';
 import { renderTreeSvg } from '../shared/render';
 import {
   addChild,
@@ -253,10 +259,14 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
 
-  /* Layout only depends on family topology, so typing names never re-runs it. */
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>(readStoredLayoutMode);
+  const activeLayoutMode = LAYOUT_MODES.find((option) => option.id === layoutMode) ?? LAYOUT_MODES[0];
+
+  /* Layout only depends on family topology and the chosen arrangement mode, so typing names
+     never re-runs it. */
   const topologyKey = layoutTopologyKey(project);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const layout: FamilyLayout = useMemo(() => buildLayout(project), [topologyKey]);
+  const layout: FamilyLayout = useMemo(() => buildLayout(project, layoutMode), [topologyKey, layoutMode]);
   const svg = useMemo(
     () =>
       layout.empty
@@ -294,7 +304,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
   const peopleCount = project.people.length;
   const livingCount = project.people.filter((person) => !person.deceased).length;
   const deceasedCount = peopleCount - livingCount;
-  const generations = layout.empty ? 0 : layout.rows.length;
+  const generations = layout.empty ? 0 : layout.maxLevel + 1;
 
   /* Keep selection/menu valid after undo, delete, or loading another version. */
   useEffect(() => {
@@ -315,6 +325,30 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
     }, 45);
     return () => window.clearTimeout(timer);
   }, [focusRequest, isDesktop]);
+
+  /* Changing mode rearranges every card — fit the new arrangement cleanly on screen once. */
+  const lastLayoutModeRef = useRef(layoutMode);
+  useEffect(() => {
+    if (lastLayoutModeRef.current === layoutMode) return;
+    lastLayoutModeRef.current = layoutMode;
+    const timer = window.setTimeout(() => {
+      treeRef.current?.fit({
+        rightInset: isDesktop && selectedIdRef.current ? PANEL_INSET : 0,
+        animate: true,
+        minZoom: 0,
+      });
+    }, 55);
+    return () => window.clearTimeout(timer);
+  }, [layoutMode, isDesktop]);
+
+  const changeLayoutMode = (next: LayoutMode): void => {
+    setLayoutMode(next);
+    try {
+      window.localStorage.setItem(LAYOUT_MODE_STORAGE_KEY, next);
+    } catch {
+      // Storage is optional; the mode still applies for this session.
+    }
+  };
 
   /* Resolve a blocked navigation: save first, then continue (or stay and show the error). */
   useEffect(() => {
@@ -920,6 +954,25 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
                   <strong>{deceasedCount}</strong> deceased
                 </span>
               </div>
+              <label
+                className="layout-mode-picker"
+                title={activeLayoutMode?.description ?? 'Change how the tree is arranged'}
+              >
+                <span className="layout-mode-label">Layout</span>
+                <select
+                  className="layout-mode-select"
+                  aria-label="Layout mode"
+                  value={layoutMode}
+                  onChange={(event) => changeLayoutMode(event.target.value as LayoutMode)}
+                >
+                  {LAYOUT_MODES.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <Icon name="chevronDown" size={14} />
+              </label>
             </div>
 
             <div
@@ -1130,6 +1183,18 @@ type LoadState =
   | { status: 'ready'; project: FamilyProject }
   | { status: 'missing' }
   | { status: 'error'; message: string };
+
+const LAYOUT_MODE_STORAGE_KEY = 'rootline:layout-mode';
+
+function readStoredLayoutMode(): LayoutMode {
+  try {
+    const saved = window.localStorage.getItem(LAYOUT_MODE_STORAGE_KEY);
+    if (saved && LAYOUT_MODES.some((mode) => mode.id === saved)) return saved as LayoutMode;
+  } catch {
+    // Private browsing or disabled storage: fall back to the default mode.
+  }
+  return 'generations';
+}
 
 export function EditorPage() {
   const { projectId } = useParams<{ projectId: string }>();

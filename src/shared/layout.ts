@@ -38,6 +38,35 @@ const X_SOLVER_OUTER_ROUNDS = 5;
 
 /* ───────────────────────────── public layout types ─────────────────────────── */
 
+/** How the family tree is arranged. Only `generations` uses generation rows. */
+export type LayoutMode = 'generations' | 'compact' | 'center';
+
+export interface LayoutModeOption {
+  id: LayoutMode;
+  label: string;
+  description: string;
+}
+
+export const LAYOUT_MODES: readonly LayoutModeOption[] = [
+  {
+    id: 'generations',
+    label: 'Generations',
+    description: 'Classic generation rows with parents centred over their children.',
+  },
+  {
+    id: 'compact',
+    label: 'Compact families',
+    description:
+      'No generation rows: parents and their children are grouped into compact wrapped family tiles, then linked together.',
+  },
+  {
+    id: 'center',
+    label: 'Centered tree',
+    description:
+      'No generation rows: the whole family is packed as one compact tree centred in the middle.',
+  },
+];
+
 export interface LayoutPerson {
   id: string;
   x: number;
@@ -63,7 +92,7 @@ export interface LayoutUnion {
   /** Where the connector leaves the parent side (marriage midpoint or parent column). */
   anchorX: number;
   anchorY: number;
-  /** Bottom-centre of each partner card and top-centre of each child card. */
+  /** Bottom-centre of each partner card and the attachment point of each child card. */
   partnerPoints: LayoutPoint[];
   childPoints: LayoutPoint[];
   /** Horizontal line between two side-by-side partners at mid-height, when applicable. */
@@ -343,7 +372,14 @@ function oppositeOf(dir: number): number {
   return dir === 1 ? 2 : dir === 2 ? 1 : dir === 3 ? 4 : dir === 4 ? 3 : 0;
 }
 
-function buildRouter(cards: LayoutPerson[], requests: RouteRequest[], width: number, height: number): Router {
+function buildRouter(
+  cards: LayoutPerson[],
+  requests: RouteRequest[],
+  width: number,
+  height: number,
+  seedPoints: Point[] = [],
+  coordinateTolerance = 0.25,
+): Router {
   const obstacles: Rect[] = cards.map((card) => ({
     x1: card.x - ROUTE_CLEARANCE,
     y1: card.y - ROUTE_CLEARANCE,
@@ -353,6 +389,10 @@ function buildRouter(cards: LayoutPerson[], requests: RouteRequest[], width: num
 
   const xsRaw: number[] = [0, width];
   const ysRaw: number[] = [0, height];
+  for (const point of seedPoints) {
+    xsRaw.push(point.x);
+    ysRaw.push(point.y);
+  }
   for (const rect of obstacles) {
     xsRaw.push(rect.x1 - 4, rect.x1, (rect.x1 + rect.x2) / 2, rect.x2, rect.x2 + 4);
     ysRaw.push(rect.y1 - 4, rect.y1, (rect.y1 + rect.y2) / 2, rect.y2, rect.y2 + 4);
@@ -365,8 +405,8 @@ function buildRouter(cards: LayoutPerson[], requests: RouteRequest[], width: num
       ysRaw.push(target.topY - ROUTE_CLEARANCE, target.topY);
     }
   }
-  const xs = uniqueSorted(xsRaw);
-  const ys = uniqueSorted(ysRaw);
+  const xs = uniqueSorted(xsRaw, coordinateTolerance);
+  const ys = uniqueSorted(ysRaw, coordinateTolerance);
   const nx = xs.length;
   const ny = ys.length;
   const blockedNode = new Uint8Array(nx * ny);
@@ -582,6 +622,40 @@ function segmentPath(segment: Segment): string {
   }
   d += ` L ${fmt(segment.x2)} ${fmt(y)}`;
   return d;
+}
+
+/** A horizontal segment hops over any other union's vertical segment it crosses. */
+function addCrossingBridges(allSegments: Segment[][]): void {
+  for (const segments of allSegments) {
+    for (const horizontal of segments) {
+      if (!horizontal.horizontal) continue;
+      const xsCross: number[] = [];
+      for (const other of allSegments) {
+        if (other === segments) continue;
+        for (const vertical of other) {
+          if (vertical.horizontal) continue;
+          const x = vertical.x1;
+          if (x <= horizontal.x1 + 1.5 || x >= horizontal.x2 - 1.5) continue;
+          if (horizontal.y1 <= vertical.y1 + 1.5 || horizontal.y1 >= vertical.y2 - 1.5) continue;
+          xsCross.push(x);
+        }
+      }
+      if (xsCross.length === 0) continue;
+      xsCross.sort((a, b) => a - b);
+      const clusters: Array<{ min: number; max: number }> = [];
+      for (const x of xsCross) {
+        const last = clusters[clusters.length - 1];
+        if (last && x - last.max <= 2 * HOP_RADIUS + 3) last.max = x;
+        else clusters.push({ min: x, max: x });
+      }
+      for (const cluster of clusters) {
+        const center = (cluster.min + cluster.max) / 2;
+        const radius = HOP_RADIUS + (cluster.max - cluster.min) / 2;
+        if (center - radius <= horizontal.x1 + 1 || center + radius >= horizontal.x2 - 1) continue;
+        horizontal.hops.push({ center, radius });
+      }
+    }
+  }
 }
 
 /* ───────────────────────── horizontal placement solver ─────────────────────── */
@@ -955,7 +1029,7 @@ function optimizeLaneOrder(candidates: LaneCandidate[]): ConnectorSpec[] {
  *    the orthogonal A* router. Crossing lines get a bridge arc wherever a horizontal bus or
  *    route crosses another union's vertical line.
  */
-export function buildLayout(project: Topology): FamilyLayout {
+export function buildLayout(project: Topology, mode: LayoutMode = 'generations'): FamilyLayout {
   const { people, unions } = safeTopology(project);
   if (people.length === 0) return EMPTY_LAYOUT;
 
@@ -996,6 +1070,13 @@ export function buildLayout(project: Topology): FamilyLayout {
       set.add(parent.id);
       memberParents.set(child, set);
     }
+  }
+
+  if (mode !== 'generations') {
+    return buildFreeformLayout(
+      { people, unions, unionWithPartners, unionById, groupOf, blocks, generations, maxLevel },
+      mode,
+    );
   }
 
   // Co-parent adjacency: two blocks that share a child (used to seat a root family next to
@@ -1550,37 +1631,7 @@ export function buildLayout(project: Topology): FamilyLayout {
   }
 
   // ── Crossing bridges: a horizontal segment hops over any other union's vertical segment.
-  const allSegments = specs.map((spec) => spec.segments);
-  for (const segments of allSegments) {
-    for (const horizontal of segments) {
-      if (!horizontal.horizontal) continue;
-      const xsCross: number[] = [];
-      for (const other of allSegments) {
-        if (other === segments) continue;
-        for (const vertical of other) {
-          if (vertical.horizontal) continue;
-          const x = vertical.x1;
-          if (x <= horizontal.x1 + 1.5 || x >= horizontal.x2 - 1.5) continue;
-          if (horizontal.y1 <= vertical.y1 + 1.5 || horizontal.y1 >= vertical.y2 - 1.5) continue;
-          xsCross.push(x);
-        }
-      }
-      if (xsCross.length === 0) continue;
-      xsCross.sort((a, b) => a - b);
-      const clusters: Array<{ min: number; max: number }> = [];
-      for (const x of xsCross) {
-        const last = clusters[clusters.length - 1];
-        if (last && x - last.max <= 2 * HOP_RADIUS + 3) last.max = x;
-        else clusters.push({ min: x, max: x });
-      }
-      for (const cluster of clusters) {
-        const center = (cluster.min + cluster.max) / 2;
-        const radius = HOP_RADIUS + (cluster.max - cluster.min) / 2;
-        if (center - radius <= horizontal.x1 + 1 || center + radius >= horizontal.x2 - 1) continue;
-        horizontal.hops.push({ center, radius });
-      }
-    }
-  }
+  addCrossingBridges(specs.map((spec) => spec.segments));
 
   const layoutUnions: LayoutUnion[] = specs.map((spec) => {
     const hops = spec.segments.flatMap((segment) => segment.hops.map((hop) => ({ x: hop.center, y: segment.y1 })));
@@ -1609,6 +1660,919 @@ export function buildLayout(project: Topology): FamilyLayout {
     maxLevel,
     gutter: 0,
   };
+}
+
+
+/* ───────────────────── non-generation layout modes ─────────────────────────── */
+
+interface FreeformContext {
+  people: Person[];
+  unions: Union[];
+  unionWithPartners: Union[];
+  unionById: Map<string, Union>;
+  groupOf: Map<string, string>;
+  blocks: Map<string, Block>;
+  generations: ReturnType<typeof computeGenerationModel>;
+  maxLevel: number;
+}
+
+interface CompactTile {
+  id: string;
+  anchor: string;
+  blocks: string[];
+  width: number;
+  height: number;
+  /** Block card-centre offsets relative to the tile centre. */
+  local: Map<string, Point>;
+}
+
+interface TileEdge {
+  a: string;
+  b: string;
+  count: number;
+}
+
+const COMPACT_CHILD_GAP = 56;
+const COMPACT_PARENT_CHILD_GAP = 132;
+const COMPACT_ROW_GAP = 104;
+const COMPACT_TARGET_ROW_WIDTH = 1200;
+const COMPACT_TILE_GAP_X = 112;
+const COMPACT_TILE_GAP_Y = 104;
+const CENTER_BLOCK_GAP_X = 78;
+const CENTER_BLOCK_GAP_Y = 58;
+
+/** Parent block → direct child blocks (unique, in union / child order). */
+function buildChildBlocks(ctx: FreeformContext): Map<string, string[]> {
+  const childMap = new Map<string, string[]>();
+  for (const block of ctx.blocks.values()) childMap.set(block.id, []);
+  for (const union of ctx.unionWithPartners) {
+    const parentBlockId = ctx.groupOf.get(union.partners[0]);
+    if (!parentBlockId || !ctx.blocks.has(parentBlockId)) continue;
+    const list = childMap.get(parentBlockId) as string[];
+    for (const child of union.children) {
+      const childBlockId = ctx.groupOf.get(child);
+      if (!childBlockId || childBlockId === parentBlockId || !ctx.blocks.has(childBlockId)) continue;
+      if (!list.includes(childBlockId)) list.push(childBlockId);
+    }
+  }
+  return childMap;
+}
+
+function buildCompactTile(anchorId: string, leafChildIds: string[], ctx: FreeformContext): CompactTile {
+  const byOrder = (a: string, b: string): number => {
+    const ba = ctx.blocks.get(a) as Block;
+    const bb = ctx.blocks.get(b) as Block;
+    return ba.minOrder - bb.minOrder || a.localeCompare(b);
+  };
+  const parent = ctx.blocks.get(anchorId) as Block;
+  const children = [...leafChildIds].sort(byOrder);
+  const targetRowWidth = Math.max(parent.width, COMPACT_TARGET_ROW_WIDTH);
+  const rows: string[][] = [];
+  let current: string[] = [];
+  let currentWidth = 0;
+  for (const id of children) {
+    const block = ctx.blocks.get(id) as Block;
+    const add = (current.length ? COMPACT_CHILD_GAP : 0) + block.width;
+    if (current.length > 0 && currentWidth + add > targetRowWidth) {
+      rows.push(current);
+      current = [];
+      currentWidth = 0;
+    }
+    currentWidth += (current.length ? COMPACT_CHILD_GAP : 0) + block.width;
+    current.push(id);
+  }
+  if (current.length > 0) rows.push(current);
+
+  let widestRow = 0;
+  for (const row of rows) {
+    let width = 0;
+    row.forEach((id, i) => {
+      const block = ctx.blocks.get(id) as Block;
+      if (i > 0) width += COMPACT_CHILD_GAP;
+      width += block.width;
+    });
+    widestRow = Math.max(widestRow, width);
+  }
+  const width = Math.max(parent.width, widestRow);
+  const raw = new Map<string, Point>();
+  raw.set(anchorId, { x: 0, y: CARD_H / 2 });
+  let rowTop = CARD_H + COMPACT_PARENT_CHILD_GAP;
+  for (const row of rows) {
+    let rowWidth = 0;
+    row.forEach((id, i) => {
+      const block = ctx.blocks.get(id) as Block;
+      if (i > 0) rowWidth += COMPACT_CHILD_GAP;
+      rowWidth += block.width;
+    });
+    let cursor = -rowWidth / 2;
+    for (const id of row) {
+      const block = ctx.blocks.get(id) as Block;
+      raw.set(id, { x: cursor + block.width / 2, y: rowTop + CARD_H / 2 });
+      cursor += block.width + COMPACT_CHILD_GAP;
+    }
+    rowTop += CARD_H + COMPACT_ROW_GAP;
+  }
+  const height = rows.length > 0 ? rowTop - COMPACT_ROW_GAP : CARD_H;
+  const local = new Map<string, Point>();
+  for (const [id, point] of raw) local.set(id, { x: point.x, y: point.y - height / 2 });
+  return {
+    id: `tile:${anchorId}`,
+    anchor: anchorId,
+    blocks: [anchorId, ...children],
+    width,
+    height,
+    local,
+  };
+}
+
+/**
+ * Compact mode: each block that has children anchors a compact family tile containing itself
+ * plus its childless child blocks wrapped in centred rows underneath. Adult children that have
+ * children of their own anchor their own tile; links between tiles are the family connections.
+ * Tiles are packed by a deterministic graph walk + nearest-free spiral search, so connected
+ * families settle next to each other with empty connector channels around them.
+ */
+function placeCompactBlocks(ctx: FreeformContext, childMap: Map<string, string[]>): Map<string, Point> {
+  const sortedBlocks = [...ctx.blocks.values()].sort(
+    (a, b) => a.minOrder - b.minOrder || a.id.localeCompare(b.id),
+  );
+  const leafOwner = new Map<string, string>();
+  for (const block of sortedBlocks) {
+    if ((childMap.get(block.id)?.length ?? 0) > 0 || block.parentBlocks.size === 0) continue;
+    const owners = [...block.parentBlocks]
+      .filter((id) => (childMap.get(id)?.length ?? 0) > 0 && ctx.blocks.has(id))
+      .sort((a, b) => {
+        const ba = ctx.blocks.get(a) as Block;
+        const bb = ctx.blocks.get(b) as Block;
+        return ba.minOrder - bb.minOrder || a.localeCompare(b);
+      });
+    if (owners.length > 0) leafOwner.set(block.id, owners[0] as string);
+  }
+
+  const tiles: CompactTile[] = [];
+  for (const block of sortedBlocks) {
+    const hasChildren = (childMap.get(block.id)?.length ?? 0) > 0;
+    if (hasChildren) {
+      const leafChildren = sortedBlocks
+        .filter((candidate) => leafOwner.get(candidate.id) === block.id)
+        .map((candidate) => candidate.id);
+      tiles.push(buildCompactTile(block.id, leafChildren, ctx));
+    } else if (!leafOwner.has(block.id)) {
+      tiles.push(buildCompactTile(block.id, [], ctx));
+    }
+  }
+  const tileOfBlock = new Map<string, string>();
+  const tileById = new Map<string, CompactTile>();
+  for (const tile of tiles) {
+    tileById.set(tile.id, tile);
+    for (const blockId of tile.blocks) tileOfBlock.set(blockId, tile.id);
+  }
+
+  // Connections between tiles are all parent→child block links whose endpoints live in
+  // different family tiles (shared/married cross-family connections).
+  const edgeMap = new Map<string, TileEdge>();
+  for (const union of ctx.unionWithPartners) {
+    const parentBlockId = ctx.groupOf.get(union.partners[0]);
+    if (!parentBlockId) continue;
+    for (const child of union.children) {
+      const childBlockId = ctx.groupOf.get(child);
+      if (!childBlockId || childBlockId === parentBlockId || !ctx.blocks.has(childBlockId)) continue;
+      const ta = tileOfBlock.get(parentBlockId);
+      const tb = tileOfBlock.get(childBlockId);
+      if (!ta || !tb || ta === tb) continue;
+      const [a, b] = ta < tb ? [ta, tb] : [tb, ta];
+      const key = `${a}|${b}`;
+      const existing = edgeMap.get(key);
+      if (existing) existing.count += 1;
+      else edgeMap.set(key, { a, b, count: 1 });
+    }
+  }
+  const tileEdges = [...edgeMap.values()].sort((x, y) => x.a.localeCompare(y.a) || x.b.localeCompare(y.b));
+
+  // Deterministic BFS order from the best-connected tile, so connected families radiate from
+  // the middle of the compact packing.
+  const adjacency = new Map<string, Array<{ id: string; count: number }>>();
+  for (const tile of tiles) adjacency.set(tile.id, []);
+  for (const edge of tileEdges) {
+    (adjacency.get(edge.a) as Array<{ id: string; count: number }>).push({ id: edge.b, count: edge.count });
+    (adjacency.get(edge.b) as Array<{ id: string; count: number }>).push({ id: edge.a, count: edge.count });
+  }
+  const tileOrder = new Map(tiles.map((tile, index) => [tile.id, index]));
+  for (const list of adjacency.values()) {
+    list.sort((a, b) => b.count - a.count || (tileOrder.get(a.id) ?? 0) - (tileOrder.get(b.id) ?? 0));
+  }
+  const degree = (id: string): number =>
+    (adjacency.get(id) ?? []).reduce((sum, neighbour) => sum + neighbour.count, 0);
+  const visitOrder: string[] = [];
+  const visited = new Set<string>();
+  const enqueueComponent = (): void => {
+    let best: string | null = null;
+    for (const tile of tiles) {
+      if (visited.has(tile.id)) continue;
+      if (
+        best === null ||
+        degree(tile.id) > degree(best) ||
+        (degree(tile.id) === degree(best) && (tileOrder.get(tile.id) ?? 0) < (tileOrder.get(best) ?? 0))
+      ) {
+        best = tile.id;
+      }
+    }
+    if (best === null) return;
+    const queue: string[] = [best];
+    visited.add(best);
+    while (queue.length > 0) {
+      const current = queue.shift() as string;
+      visitOrder.push(current);
+      for (const neighbour of adjacency.get(current) ?? []) {
+        if (visited.has(neighbour.id)) continue;
+        visited.add(neighbour.id);
+        queue.push(neighbour.id);
+      }
+    }
+  };
+  while (visitOrder.length < tiles.length) enqueueComponent();
+
+  const centers = new Map<string, Point>();
+  const overlaps = (candidate: Point, tile: CompactTile): boolean => {
+    for (const [otherId, otherCenter] of centers) {
+      const other = tileById.get(otherId) as CompactTile;
+      const halfW = (tile.width + other.width) / 2 + COMPACT_TILE_GAP_X;
+      const halfH = (tile.height + other.height) / 2 + COMPACT_TILE_GAP_Y;
+      if (Math.abs(candidate.x - otherCenter.x) < halfW && Math.abs(candidate.y - otherCenter.y) < halfH) {
+        return true;
+      }
+    }
+    return false;
+  };
+  for (const tileId of visitOrder) {
+    const tile = tileById.get(tileId) as CompactTile;
+    if (centers.size === 0) {
+      centers.set(tileId, { x: 0, y: 0 });
+      continue;
+    }
+    let sumX = 0;
+    let sumY = 0;
+    let totalWeight = 0;
+    for (const edge of tileEdges) {
+      const otherId = edge.a === tileId ? edge.b : edge.b === tileId ? edge.a : null;
+      if (!otherId) continue;
+      const placed = centers.get(otherId);
+      if (!placed) continue;
+      sumX += placed.x * edge.count;
+      sumY += placed.y * edge.count;
+      totalWeight += edge.count;
+    }
+    const desired =
+      totalWeight > 0 ? { x: sumX / totalWeight, y: sumY / totalWeight } : { x: 0, y: 0 };
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const [otherId, otherCenter] of centers) {
+      const other = tileById.get(otherId) as CompactTile;
+      minX = Math.min(minX, otherCenter.x - other.width / 2);
+      maxX = Math.max(maxX, otherCenter.x + other.width / 2);
+      minY = Math.min(minY, otherCenter.y - other.height / 2);
+      maxY = Math.max(maxY, otherCenter.y + other.height / 2);
+    }
+    const currentArea = Math.max(1, (maxX - minX) * (maxY - minY));
+    const candidates: Point[] = [{ x: desired.x, y: desired.y }];
+    for (const [otherId, otherCenter] of centers) {
+      const other = tileById.get(otherId) as CompactTile;
+      const dx = (tile.width + other.width) / 2 + COMPACT_TILE_GAP_X + 0.5;
+      const dy = (tile.height + other.height) / 2 + COMPACT_TILE_GAP_Y + 0.5;
+      candidates.push(
+        { x: otherCenter.x + dx, y: otherCenter.y },
+        { x: otherCenter.x - dx, y: otherCenter.y },
+        { x: otherCenter.x, y: otherCenter.y + dy },
+        { x: otherCenter.x, y: otherCenter.y - dy },
+        { x: otherCenter.x + dx, y: otherCenter.y + dy },
+        { x: otherCenter.x - dx, y: otherCenter.y + dy },
+        { x: otherCenter.x + dx, y: otherCenter.y - dy },
+        { x: otherCenter.x - dx, y: otherCenter.y - dy },
+      );
+    }
+    let chosen: Point | null = null;
+    let bestScore = Infinity;
+    for (const candidate of candidates) {
+      if (overlaps(candidate, tile)) continue;
+      const nMinX = Math.min(minX, candidate.x - tile.width / 2);
+      const nMaxX = Math.max(maxX, candidate.x + tile.width / 2);
+      const nMinY = Math.min(minY, candidate.y - tile.height / 2);
+      const nMaxY = Math.max(maxY, candidate.y + tile.height / 2);
+      const w = nMaxX - nMinX;
+      const h = nMaxY - nMinY;
+      const growth = Math.max(0, w * h - currentArea);
+      const aspect = Math.max(w / h, h / w);
+      const score =
+        Math.hypot(candidate.x - desired.x, candidate.y - desired.y) +
+        Math.sqrt(growth) * 0.55 +
+        Math.max(0, aspect - 1.35) * 1200;
+      if (score < bestScore) {
+        bestScore = score;
+        chosen = candidate;
+      }
+    }
+    if (!chosen) {
+      for (let k = 0; k < 8000; k += 1) {
+        const radius = k === 0 ? 0 : 140 * Math.sqrt(k);
+        const angle = k * 2.399963229728653;
+        const candidate = {
+          x: desired.x + Math.cos(angle) * radius,
+          y: desired.y + Math.sin(angle) * radius,
+        };
+        if (!overlaps(candidate, tile)) {
+          chosen = candidate;
+          break;
+        }
+      }
+    }
+    if (!chosen) {
+      chosen = { x: maxX + tile.width / 2 + COMPACT_TILE_GAP_X + 0.5, y: desired.y };
+    }
+    centers.set(tileId, chosen);
+  }
+
+  const placements = new Map<string, Point>();
+  for (const tile of tiles) {
+    const center = centers.get(tile.id) as Point;
+    for (const blockId of tile.blocks) {
+      const local = tile.local.get(blockId) as Point;
+      placements.set(blockId, { x: center.x + local.x, y: center.y + local.y });
+    }
+  }
+  return placements;
+}
+
+/**
+ * Centered mode: no rows, no family tiles. Blocks are drawn together by a deterministic
+ * force simulation (parent↔child springs, rectangle collision, mild gravity) surrounded by
+ * one shared bounding box centred in the middle of the page.
+ */
+function placeCenteredBlocks(ctx: FreeformContext): Map<string, Point> {
+  const blocks = [...ctx.blocks.values()].sort((a, b) => a.minOrder - b.minOrder || a.id.localeCompare(b.id));
+  const count = blocks.length;
+  if (count === 0) return new Map();
+  const indexOf = new Map(blocks.map((block, index) => [block.id, index]));
+  const pairMap = new Map<string, { a: number; b: number; count: number }>();
+  for (const union of ctx.unionWithPartners) {
+    const parentBlockId = ctx.groupOf.get(union.partners[0]);
+    if (!parentBlockId) continue;
+    const a = indexOf.get(parentBlockId);
+    if (a === undefined) continue;
+    for (const child of union.children) {
+      const childBlockId = ctx.groupOf.get(child);
+      if (!childBlockId || childBlockId === parentBlockId) continue;
+      const b = indexOf.get(childBlockId);
+      if (b === undefined) continue;
+      const [lo, hi] = a < b ? [a, b] : [b, a];
+      const key = `${lo}|${hi}`;
+      const existing = pairMap.get(key);
+      if (existing) existing.count += 1;
+      else pairMap.set(key, { a: lo, b: hi, count: 1 });
+    }
+  }
+  const edges = [...pairMap.values()].map((edge) => ({
+    ...edge,
+    weight: 1 + 0.25 * Math.min(6, edge.count - 1),
+  }));
+  const adjacency: Array<Array<{ j: number; weight: number }>> = blocks.map(() => []);
+  for (const edge of edges) {
+    adjacency[edge.a]?.push({ j: edge.b, weight: edge.weight });
+    adjacency[edge.b]?.push({ j: edge.a, weight: edge.weight });
+  }
+  for (const list of adjacency) list.sort((x, y) => y.weight - x.weight || x.j - y.j);
+
+  // BFS order gives a deterministic initial spiral that already puts relatives near each other.
+  const degrees = adjacency.map((list) => list.reduce((sum, item) => sum + item.weight, 0));
+  const bfs: number[] = [];
+  const seen = new Set<number>();
+  while (bfs.length < count) {
+    let root = -1;
+    for (let i = 0; i < count; i += 1) {
+      if (seen.has(i)) continue;
+      if (root < 0 || (degrees[i] as number) > (degrees[root] as number)) root = i;
+    }
+    if (root < 0) break;
+    const queue = [root];
+    seen.add(root);
+    while (queue.length > 0) {
+      const current = queue.shift() as number;
+      bfs.push(current);
+      for (const neighbour of adjacency[current] ?? []) {
+        if (seen.has(neighbour.j)) continue;
+        seen.add(neighbour.j);
+        queue.push(neighbour.j);
+      }
+    }
+  }
+  const x = new Float64Array(count);
+  const y = new Float64Array(count);
+  bfs.forEach((blockIndex, rank) => {
+    if (rank === 0) {
+      x[blockIndex] = 0;
+      y[blockIndex] = 0;
+    } else {
+      const angle = rank * 2.399963229728653;
+      const radius = 380 * Math.sqrt(rank);
+      x[blockIndex] = Math.cos(angle) * radius;
+      y[blockIndex] = Math.sin(angle) * radius;
+    }
+  });
+  const halfWidth = (a: number, b: number): number =>
+    ((blocks[a] as Block).width + (blocks[b] as Block).width) / 2 + CENTER_BLOCK_GAP_X;
+  const halfHeight = CARD_H + CENTER_BLOCK_GAP_Y;
+  const separate = (passes: number): void => {
+    for (let pass = 0; pass < passes; pass += 1) {
+      for (let i = 0; i < count; i += 1) {
+        for (let j = i + 1; j < count; j += 1) {
+          const dx = (x[j] as number) - (x[i] as number);
+          const dy = (y[j] as number) - (y[i] as number);
+          const adx = Math.abs(dx);
+          const ady = Math.abs(dy);
+          const hw = halfWidth(i, j);
+          const hh = halfHeight;
+          if (adx >= hw || ady >= hh) continue;
+          const ox = hw - adx;
+          const oy = hh - ady;
+          if (ox < oy) {
+            const sign = dx > 0 ? 1 : dx < 0 ? -1 : (i + j) % 2 === 0 ? 1 : -1;
+            const push = ox * 0.52 + 0.01;
+            x[i] = (x[i] as number) - sign * push;
+            x[j] = (x[j] as number) + sign * push;
+          } else {
+            const sign = dy > 0 ? 1 : dy < 0 ? -1 : (i + j) % 2 === 0 ? 1 : -1;
+            const push = oy * 0.52 + 0.01;
+            y[i] = (y[i] as number) - sign * push;
+            y[j] = (y[j] as number) + sign * push;
+          }
+        }
+      }
+    }
+  };
+  const iterations = 650;
+  for (let iteration = 0; iteration < iterations; iteration += 1) {
+    const cool = 1 - iteration / (iterations + 60);
+    const fx = new Float64Array(count);
+    const fy = new Float64Array(count);
+    for (const edge of edges) {
+      const dx = (x[edge.b] as number) - (x[edge.a] as number);
+      const dy = (y[edge.b] as number) - (y[edge.a] as number);
+      const distance = Math.hypot(dx, dy);
+      if (distance < 0.001) continue;
+      const ideal = Math.max(
+        280,
+        ((blocks[edge.a] as Block).width + (blocks[edge.b] as Block).width) * 0.275 + 120,
+      );
+      if (distance <= ideal) continue;
+      const pull = Math.min(80, (distance - ideal) * 0.065 * edge.weight * (0.22 + 0.78 * cool));
+      fx[edge.a] = (fx[edge.a] as number) + (dx / distance) * pull;
+      fy[edge.a] = (fy[edge.a] as number) + (dy / distance) * pull;
+      fx[edge.b] = (fx[edge.b] as number) - (dx / distance) * pull;
+      fy[edge.b] = (fy[edge.b] as number) - (dy / distance) * pull;
+    }
+    const gravity = 0.0024 * (0.3 + 0.7 * cool);
+    for (let i = 0; i < count; i += 1) {
+      fx[i] = (fx[i] as number) - (x[i] as number) * gravity;
+      fy[i] = (fy[i] as number) - (y[i] as number) * gravity;
+      x[i] = (x[i] as number) + Math.max(-60, Math.min(60, fx[i] as number));
+      y[i] = (y[i] as number) + Math.max(-60, Math.min(60, fy[i] as number));
+    }
+    separate(2);
+    let meanX = 0;
+    let meanY = 0;
+    for (let i = 0; i < count; i += 1) {
+      meanX += x[i] as number;
+      meanY += y[i] as number;
+    }
+    meanX /= count;
+    meanY /= count;
+    for (let i = 0; i < count; i += 1) {
+      x[i] = (x[i] as number) - meanX;
+      y[i] = (y[i] as number) - meanY;
+    }
+  }
+  separate(180);
+  // Stretch the shorter axis when the packed shape is very tall or very wide. Scaling one axis
+  // away from collisions never creates card overlap and settles the tree into a centred, roughly
+  // poster-shaped composition instead of a long column.
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < count; i += 1) {
+    const halfW = (blocks[i] as Block).width / 2;
+    minX = Math.min(minX, (x[i] as number) - halfW);
+    maxX = Math.max(maxX, (x[i] as number) + halfW);
+    minY = Math.min(minY, (y[i] as number) - CARD_H / 2);
+    maxY = Math.max(maxY, (y[i] as number) + CARD_H / 2);
+  }
+  const spanX = Math.max(1, maxX - minX);
+  const spanY = Math.max(1, maxY - minY);
+  if (spanY > spanX * 1.2) {
+    const scaleX = spanY / (spanX * 1.2);
+    for (let i = 0; i < count; i += 1) x[i] = (x[i] as number) * scaleX;
+  } else if (spanX > spanY * 1.8) {
+    const scaleY = spanX / (spanY * 1.8);
+    for (let i = 0; i < count; i += 1) y[i] = (y[i] as number) * scaleY;
+  }
+  const placements = new Map<string, Point>();
+  blocks.forEach((block, index) => {
+    placements.set(block.id, { x: x[index] as number, y: y[index] as number });
+  });
+  return placements;
+}
+
+function segmentClearOfObstacles(a: Point, b: Point, obstacles: Rect[]): boolean {
+  const horizontal = Math.abs(a.y - b.y) <= 0.01;
+  const vertical = Math.abs(a.x - b.x) <= 0.01;
+  if (!horizontal && !vertical) return false;
+  if (horizontal) {
+    const yCoord = a.y;
+    const x1 = Math.min(a.x, b.x);
+    const x2 = Math.max(a.x, b.x);
+    for (const rect of obstacles) {
+      if (yCoord > rect.y1 + 0.5 && yCoord < rect.y2 - 0.5 && x2 > rect.x1 + 0.5 && x1 < rect.x2 - 0.5) {
+        return false;
+      }
+    }
+    return true;
+  }
+  const xCoord = a.x;
+  const y1 = Math.min(a.y, b.y);
+  const y2 = Math.max(a.y, b.y);
+  for (const rect of obstacles) {
+    if (xCoord > rect.x1 + 0.5 && xCoord < rect.x2 - 0.5 && y2 > rect.y1 + 0.5 && y1 < rect.y2 - 0.5) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function orthogonalCandidates(start: Point, target: Point, verticalAttach: boolean): Point[][] {
+  const paths: Point[][] = [];
+  const add = (points: Point[]): void => {
+    paths.push(points);
+  };
+  if (Math.abs(start.x - target.x) <= 0.01 || Math.abs(start.y - target.y) <= 0.01) {
+    add([start, target]);
+  }
+  add([start, { x: start.x, y: target.y }, target]);
+  add([start, { x: target.x, y: start.y }, target]);
+  const midY = (start.y + target.y) / 2;
+  add([start, { x: start.x, y: midY }, { x: target.x, y: midY }, target]);
+  const midX = (start.x + target.x) / 2;
+  add([start, { x: midX, y: start.y }, { x: midX, y: target.y }, target]);
+  if (verticalAttach) {
+    const sign = target.y >= start.y ? 1 : -1;
+    for (const offset of [20, 34, 54, 86, 124]) {
+      const laneAtTarget = target.y - sign * offset;
+      if ((laneAtTarget - start.y) * sign > 4) {
+        add([start, { x: start.x, y: laneAtTarget }, { x: target.x, y: laneAtTarget }, target]);
+      }
+      const laneAtStart = start.y + sign * offset;
+      if ((target.y - laneAtStart) * sign > 4) {
+        add([start, { x: start.x, y: laneAtStart }, { x: target.x, y: laneAtStart }, target]);
+      }
+    }
+  } else {
+    const sign = target.x >= start.x ? 1 : -1;
+    for (const offset of [20, 34, 54, 86, 124]) {
+      const laneAtTarget = target.x - sign * offset;
+      if ((laneAtTarget - start.x) * sign > 4) {
+        add([start, { x: laneAtTarget, y: start.y }, { x: laneAtTarget, y: target.y }, target]);
+      }
+      const laneAtStart = start.x + sign * offset;
+      if ((target.x - laneAtStart) * sign > 4) {
+        add([start, { x: laneAtStart, y: start.y }, { x: laneAtStart, y: target.y }, target]);
+      }
+    }
+  }
+  return paths;
+}
+
+function pathScore(points: Point[]): number {
+  let length = 0;
+  let turns = 0;
+  let lastHorizontal: boolean | null = null;
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1] as Point;
+    const b = points[i] as Point;
+    const dx = Math.abs(b.x - a.x);
+    const dy = Math.abs(b.y - a.y);
+    if (dx <= 0.01 && dy <= 0.01) continue;
+    length += dx + dy;
+    const horizontal = dy <= 0.01;
+    if (lastHorizontal !== null && lastHorizontal !== horizontal) turns += 1;
+    lastHorizontal = horizontal;
+  }
+  return length + turns * 24;
+}
+
+function pathIsClear(points: Point[], obstacles: Rect[]): boolean {
+  for (let i = 1; i < points.length; i += 1) {
+    if (!segmentClearOfObstacles(points[i - 1] as Point, points[i] as Point, obstacles)) return false;
+  }
+  return true;
+}
+
+interface GenericRoute {
+  childId: string;
+  dir: 'up' | 'down';
+  start: Point;
+  target: Point;
+  attach: Point;
+  verticalAttach: boolean;
+  needsFallback: boolean;
+}
+
+interface GenericPlan {
+  union: Union;
+  level: number;
+  partnerCards: LayoutPerson[];
+  childCards: LayoutPerson[];
+  marriage: { x1: number; x2: number; y: number } | null;
+  anchorX: number;
+  anchorY: number;
+  segments: Segment[];
+  routes: GenericRoute[];
+}
+
+/** Generic 2-D connector builder shared by compact and centered modes. */
+function buildGenericUnions(
+  ctx: FreeformContext,
+  layoutPeople: Map<string, LayoutPerson>,
+  width: number,
+  height: number,
+): LayoutUnion[] {
+  const cards = [...layoutPeople.values()];
+  const obstacles: Rect[] = cards.map((card) => ({
+    x1: card.x - ROUTE_CLEARANCE,
+    y1: card.y - ROUTE_CLEARANCE,
+    x2: card.x + CARD_W + ROUTE_CLEARANCE,
+    y2: card.y + CARD_H + ROUTE_CLEARANCE,
+  }));
+  const plans: GenericPlan[] = [];
+  for (const union of ctx.unionWithPartners) {
+    if (union.partners.length < 2 && union.children.length === 0) continue;
+    const partnerCards = union.partners
+      .map((id) => layoutPeople.get(id))
+      .filter((card): card is LayoutPerson => Boolean(card))
+      .sort((a, b) => a.x - b.x);
+    if (partnerCards.length === 0) continue;
+    const parentBlockId = ctx.groupOf.get(union.partners[0]);
+    const parentBlock = parentBlockId ? ctx.blocks.get(parentBlockId) : undefined;
+    if (!parentBlock || !parentBlockId) continue;
+    const childCards = union.children
+      .map((id) => layoutPeople.get(id))
+      .filter((card): card is LayoutPerson => Boolean(card));
+    const sideBySide =
+      partnerCards.length === 2 &&
+      Math.abs(partnerCards[1]!.x - (partnerCards[0] as LayoutPerson).x - (CARD_W + PARTNER_GAP)) < 0.5 &&
+      Math.abs((partnerCards[1] as LayoutPerson).y - (partnerCards[0] as LayoutPerson).y) < 0.5;
+    const centerY = (partnerCards[0] as LayoutPerson).y + CARD_H / 2;
+    let marriage: { x1: number; x2: number; y: number } | null = null;
+    let anchorX: number;
+    let anchorY: number;
+    if (sideBySide) {
+      const left = partnerCards[0] as LayoutPerson;
+      const right = partnerCards[1] as LayoutPerson;
+      marriage = { x1: left.x + CARD_W, x2: right.x, y: centerY };
+      anchorX = (marriage.x1 + marriage.x2) / 2;
+      anchorY = centerY;
+    } else {
+      anchorX = average(partnerCards.map((card) => card.centerX));
+      anchorY = (partnerCards[0] as LayoutPerson).y + CARD_H;
+    }
+    const segments: Segment[] = [];
+    if (marriage) {
+      addPolyline(segments, [
+        { x: marriage.x1, y: marriage.y },
+        { x: marriage.x2, y: marriage.y },
+      ]);
+    }
+    const parentCards = parentBlock.members
+      .map((id) => layoutPeople.get(id))
+      .filter((card): card is LayoutPerson => Boolean(card));
+    const minX = Math.min(...parentCards.map((card) => card.x));
+    const maxX = Math.max(...parentCards.map((card) => card.x + CARD_W));
+    const minY = Math.min(...parentCards.map((card) => card.y));
+    const maxY = Math.max(...parentCards.map((card) => card.y + CARD_H));
+    const blockCenterX = (minX + maxX) / 2;
+    const blockCenterY = (minY + maxY) / 2;
+    const stems = new Map<'up' | 'down', { start: Point; from: Point }>();
+    const routes: GenericRoute[] = [];
+    const addStem = (dir: 'up' | 'down'): Point => {
+      const existing = stems.get(dir);
+      if (existing) return existing.start;
+      const start =
+        dir === 'down'
+          ? { x: anchorX, y: maxY + ROUTE_CLEARANCE + 2 }
+          : { x: anchorX, y: minY - ROUTE_CLEARANCE - 2 };
+      const from = marriage
+        ? { x: anchorX, y: marriage.y }
+        : { x: anchorX, y: dir === 'down' ? maxY : minY };
+      stems.set(dir, { start, from });
+      addPolyline(segments, [from, start]);
+      return start;
+    };
+    for (const child of childCards) {
+      const dir: 'up' | 'down' = child.centerY >= blockCenterY ? 'down' : 'up';
+      const start = addStem(dir);
+      const dx = child.centerX - blockCenterX;
+      const dy = child.centerY - blockCenterY;
+      let attach: Point;
+      let target: Point;
+      let verticalAttach: boolean;
+      if (Math.abs(dy) >= Math.abs(dx) * 0.8) {
+        verticalAttach = true;
+        if (dy >= 0) {
+          attach = { x: child.centerX, y: child.y };
+          target = { x: child.centerX, y: child.y - ROUTE_CLEARANCE };
+        } else {
+          attach = { x: child.centerX, y: child.y + CARD_H };
+          target = { x: child.centerX, y: child.y + CARD_H + ROUTE_CLEARANCE };
+        }
+      } else {
+        verticalAttach = false;
+        if (dx >= 0) {
+          attach = { x: child.x, y: child.centerY };
+          target = { x: child.x - ROUTE_CLEARANCE, y: child.centerY };
+        } else {
+          attach = { x: child.x + CARD_W, y: child.centerY };
+          target = { x: child.x + CARD_W + ROUTE_CLEARANCE, y: child.centerY };
+        }
+      }
+      const candidates = orthogonalCandidates(start, target, verticalAttach);
+      let best: Point[] | null = null;
+      let bestScore = Infinity;
+      for (const candidate of candidates) {
+        if (!pathIsClear(candidate, obstacles)) continue;
+        const score = pathScore(candidate);
+        if (score < bestScore) {
+          bestScore = score;
+          best = candidate;
+        }
+      }
+      if (best) addPolyline(segments, [...best, attach]);
+      routes.push({
+        childId: child.id,
+        dir,
+        start,
+        target,
+        attach,
+        verticalAttach,
+        needsFallback: best === null,
+      });
+    }
+    plans.push({
+      union,
+      level: parentBlock.level,
+      partnerCards,
+      childCards,
+      marriage,
+      anchorX,
+      anchorY,
+      segments,
+      routes,
+    });
+  }
+
+  const fallbackRoutes = plans.flatMap((plan) => plan.routes.filter((route) => route.needsFallback));
+  if (fallbackRoutes.length > 0) {
+    const seeds: Point[] = [];
+    for (const route of fallbackRoutes) seeds.push(route.start, route.target);
+    const router = buildRouter(cards, [], width, height, seeds, 0.01);
+    const groups = new Map<string, { plan: GenericPlan; start: Point; routes: GenericRoute[] }>();
+    plans.forEach((plan, planIndex) => {
+      for (const route of plan.routes) {
+        if (!route.needsFallback) continue;
+        const key = `${planIndex}:${route.dir}`;
+        const group = groups.get(key) ?? { plan, start: route.start, routes: [] };
+        group.routes.push(route);
+        groups.set(key, group);
+      }
+    });
+    for (const group of groups.values()) {
+      const treeNodes = new Set<number>([router.nodeIdAt(group.start)]);
+      const usedH: number[] = [];
+      const usedV: number[] = [];
+      for (const route of group.routes) {
+        const routed = router.route(group.start, route.target, treeNodes);
+        if (routed) {
+          for (const node of routed.nodeIds) treeNodes.add(node);
+          for (let i = 1; i < routed.nodeIds.length; i += 1) {
+            const a = routed.nodeIds[i - 1] as number;
+            const b = routed.nodeIds[i] as number;
+            const aix = a % router.nx;
+            const aiy = (a - aix) / router.nx;
+            const bix = b % router.nx;
+            const biy = (b - bix) / router.nx;
+            if (aiy === biy) usedH.push(aiy * router.nx + Math.min(aix, bix));
+            else usedV.push(Math.min(aiy, biy) * router.nx + aix);
+          }
+          const pts = [...routed.points];
+          const last = pts[pts.length - 1] as Point;
+          if (Math.abs(last.x - route.target.x) > 0.005 || Math.abs(last.y - route.target.y) > 0.005) {
+            pts.push({ x: last.x, y: route.target.y }, route.target);
+          }
+          addPolyline(group.plan.segments, [...pts, route.attach]);
+        } else {
+          addPolyline(group.plan.segments, [
+            route.start,
+            { x: route.start.x, y: route.target.y },
+            route.target,
+            route.attach,
+          ]);
+        }
+      }
+      for (const key of usedH) router.occupiedH.add(key);
+      for (const key of usedV) router.occupiedV.add(key);
+    }
+  }
+
+  addCrossingBridges(plans.map((plan) => plan.segments));
+  return plans.map((plan) => {
+    const attachById = new Map(plan.routes.map((route) => [route.childId, route.attach]));
+    const childPoints: LayoutPoint[] = plan.childCards.map((card) => {
+      const attach = attachById.get(card.id) as Point;
+      return { id: card.id, x: attach.x, y: attach.y };
+    });
+    const hops = plan.segments.flatMap((segment) =>
+      segment.hops.map((hop) => ({ x: hop.center, y: segment.y1 })),
+    );
+    return {
+      id: plan.union.id,
+      partners: plan.union.partners,
+      children: plan.union.children,
+      level: plan.level,
+      anchorX: plan.anchorX,
+      anchorY: plan.anchorY,
+      partnerPoints: plan.partnerCards.map((card) => ({
+        id: card.id,
+        x: card.centerX,
+        y: card.y + CARD_H,
+      })),
+      childPoints,
+      marriage: plan.marriage,
+      connectorPath: plan.segments.map(segmentPath).join(' '),
+      hops,
+    };
+  });
+}
+
+function finalizeFreeformLayout(ctx: FreeformContext, blockCenters: Map<string, Point>): FamilyLayout {
+  let minLeft = Infinity;
+  let maxRight = -Infinity;
+  let minTop = Infinity;
+  let maxBottom = -Infinity;
+  for (const block of ctx.blocks.values()) {
+    const center = blockCenters.get(block.id) ?? { x: 0, y: 0 };
+    minLeft = Math.min(minLeft, center.x - block.width / 2);
+    maxRight = Math.max(maxRight, center.x + block.width / 2);
+    minTop = Math.min(minTop, center.y - CARD_H / 2);
+    maxBottom = Math.max(maxBottom, center.y + CARD_H / 2);
+  }
+  const width = Math.ceil(Math.max(CARD_W, maxRight - minLeft) + PAGE_PAD_X * 2);
+  const height = Math.ceil(Math.max(CARD_H, maxBottom - minTop) + TOP_PAD + BOTTOM_PAD);
+  const shiftX = -minLeft + PAGE_PAD_X;
+  const shiftY = -minTop + TOP_PAD;
+  const layoutPeople = new Map<string, LayoutPerson>();
+  for (const block of ctx.blocks.values()) {
+    const center = blockCenters.get(block.id) ?? { x: 0, y: 0 };
+    const left = center.x + shiftX - block.width / 2;
+    const top = center.y + shiftY - CARD_H / 2;
+    block.members.forEach((member, index) => {
+      const cardX = left + index * (CARD_W + PARTNER_GAP);
+      layoutPeople.set(member, {
+        id: member,
+        x: cardX,
+        y: top,
+        width: CARD_W,
+        height: CARD_H,
+        centerX: cardX + CARD_W / 2,
+        centerY: top + CARD_H / 2,
+        level: block.level,
+      });
+    });
+  }
+  const unions = buildGenericUnions(ctx, layoutPeople, width, height);
+  return {
+    width,
+    height,
+    empty: false,
+    people: layoutPeople,
+    unions,
+    rows: [],
+    maxLevel: ctx.maxLevel,
+    gutter: 0,
+  };
+}
+
+function buildFreeformLayout(ctx: FreeformContext, mode: Exclude<LayoutMode, 'generations'>): FamilyLayout {
+  const childMap = buildChildBlocks(ctx);
+  const blockCenters = mode === 'compact' ? placeCompactBlocks(ctx, childMap) : placeCenteredBlocks(ctx);
+  return finalizeFreeformLayout(ctx, blockCenters);
 }
 
 /** Stable key describing only the topology that affects layout (so typing names never re-runs layout). */

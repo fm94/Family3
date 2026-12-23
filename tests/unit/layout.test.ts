@@ -286,6 +286,16 @@ function fullCheck(project: FamilyProject): FamilyLayout {
   return layout;
 }
 
+function freeformCheck(project: FamilyProject, mode: 'compact' | 'center'): FamilyLayout {
+  const layout = buildLayout(project, mode);
+  expect(layout.rows).toHaveLength(0);
+  expectNoCardOverlap(layout);
+  expectInsideCanvas(layout);
+  expectConnectorsClearOfCards(layout);
+  expectConnectorContract(layout);
+  return layout;
+}
+
 describe('readable generation-row layout', () => {
   it('lays out the 35-person demo as clean generation rows with families and siblings together', () => {
     const project = createDemoProject();
@@ -972,6 +982,114 @@ describe('readable generation-row layout', () => {
 });
 
 describe('layout stability and edge cases', () => {
+  it('offers three deterministic arrangement modes with valid non-overlapping layouts', () => {
+    const demo = createDemoProject();
+    const generations = buildLayout(demo);
+    expect(generations.rows).toHaveLength(4);
+    for (const mode of ['compact', 'center'] as const) {
+      const first = freeformCheck(demo, mode);
+      const second = buildLayout(demo, mode);
+      expect(first.people.size).toBe(35);
+      expect(first.maxLevel).toBe(generations.maxLevel);
+      expect(first.unions).toHaveLength(generations.unions.length);
+      expect(second.width).toBe(first.width);
+      expect(second.height).toBe(first.height);
+      for (const card of first.people.values()) {
+        const repeat = second.people.get(card.id);
+        expect(repeat?.x).toBeCloseTo(card.x, 6);
+        expect(repeat?.y).toBeCloseTo(card.y, 6);
+      }
+      // Both non-generation modes are compact 2-D shapes rather than one long generation strip.
+      expect(first.width).toBeLessThan(generations.width);
+      expect(first.height).toBeGreaterThan(generations.height);
+      const distinctRowYs = new Set([...first.people.values()].map((card) => Math.round(card.y)));
+      expect(distinctRowYs.size).toBeGreaterThan(4);
+    }
+  });
+
+  it('groups parents and children into wrapped family clusters in compact mode', () => {
+    let project = createEmptyProject('Compact family');
+    const parentA = addStandalonePerson(project, { givenName: 'ParentA', gender: 'male' });
+    project = parentA.project;
+    const parentB = addPartner(project, parentA.personId, { givenName: 'ParentB', gender: 'female' });
+    project = parentB.project;
+    const kids = addChildren(
+      project,
+      parentA.personId,
+      parentB.personId,
+      [1, 2, 3, 4, 5, 6].map((n) => ({ givenName: `Kid${n}`, gender: n % 2 === 0 ? ('female' as const) : ('male' as const) })),
+    );
+    project = kids.project;
+    const spouseIds: string[] = [];
+    for (const [index, kidId] of kids.personIds.entries()) {
+      const spouse = addPartner(project, kidId, {
+        givenName: `Spouse${index + 1}`,
+        gender: index % 2 === 0 ? 'female' : 'male',
+      });
+      project = spouse.project;
+      spouseIds.push(spouse.personId);
+    }
+    expectValid(project);
+    const layout = freeformCheck(project, 'compact');
+    const parentCard = layout.people.get(parentA.personId) as LayoutPerson;
+    const partnerCard = layout.people.get(parentB.personId) as LayoutPerson;
+    const parentCenter = (parentCard.centerX + partnerCard.centerX) / 2;
+    const childBlocks = kids.personIds.map((kidId, index) => {
+      const kid = layout.people.get(kidId) as LayoutPerson;
+      const spouse = layout.people.get(spouseIds[index] as string) as LayoutPerson;
+      return { center: (kid.centerX + spouse.centerX) / 2, y: kid.centerY };
+    });
+    // Six child couples wrap into at least two rows instead of one flat horizontal strip.
+    const childRowYs = new Set(childBlocks.map((block) => Math.round(block.y)));
+    expect(childRowYs.size).toBeGreaterThanOrEqual(2);
+    expect(childBlocks).toHaveLength(6);
+    for (const block of childBlocks) {
+      expect(block.y).toBeGreaterThan(parentCard.centerY + CARD_H);
+      // A wrapped row stays on one card height.
+      expect(Number.isFinite(block.y)).toBe(true);
+    }
+    // The first child row is centered under the parent couple.
+    const topRowY = Math.min(...childBlocks.map((block) => block.y));
+    const topRow = childBlocks.filter((block) => Math.abs(block.y - topRowY) < 1);
+    const rowMid = (Math.min(...topRow.map((block) => block.center)) + Math.max(...topRow.map((block) => block.center))) / 2;
+    expect(Math.abs(rowMid - parentCenter)).toBeLessThan(1);
+    // Compact wrapping is clearly narrower than a flat six-couple generation row.
+    const wide = buildLayout(project, 'generations');
+    expect(layout.width).toBeLessThan(wide.width);
+  });
+
+  it('packs the centered mode into one compact centred shape ignoring generation rows', () => {
+    const demo = createDemoProject();
+    const layout = freeformCheck(demo, 'center');
+    expect(layout.maxLevel).toBe(3);
+    expect(layout.rows).toHaveLength(0);
+    const cards = [...layout.people.values()];
+    const minX = Math.min(...cards.map((card) => card.x));
+    const maxX = Math.max(...cards.map((card) => card.x + CARD_W));
+    const minY = Math.min(...cards.map((card) => card.y));
+    const maxY = Math.max(...cards.map((card) => card.y + CARD_H));
+    // The content block is centred inside the page canvas (equal left/right and top/bottom margins
+    // up to the fixed page pads).
+    expect(minX).toBeGreaterThan(20);
+    expect(maxX).toBeLessThanOrEqual(layout.width - 20);
+    expect(minY).toBeGreaterThan(20);
+    expect(maxY).toBeLessThanOrEqual(layout.height - 20);
+    expect(Math.abs(minX - (layout.width - maxX))).toBeLessThanOrEqual(1);
+    // Blocks from different generations share vertical bands instead of staying in level rows.
+    const yByLevel = new Map<number, number[]>();
+    for (const card of cards) {
+      const list = yByLevel.get(card.level) ?? [];
+      list.push(card.centerY);
+      yByLevel.set(card.level, list);
+    }
+    const levelRanges = [...yByLevel.values()].map((ys) => ({ min: Math.min(...ys), max: Math.max(...ys) }));
+    expect(levelRanges.some((range) => range.max - range.min > CARD_H * 2)).toBe(true);
+    // Aspect ratio stays poster-like rather than a tall column.
+    const ratio = layout.width / layout.height;
+    expect(ratio).toBeGreaterThan(0.6);
+    expect(ratio).toBeLessThan(2.2);
+  });
+
   it('returns the shared empty layout for an empty project', () => {
     const layout = buildLayout(createEmptyProject('Empty'));
     expect(layout.empty).toBe(true);

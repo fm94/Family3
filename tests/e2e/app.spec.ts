@@ -439,6 +439,45 @@ test('selects a relationship link, highlights its whole path, and clears it agai
   await expect(page.locator(`.rl-node--selected[data-person-id="${visiblePersonId}"]`)).toHaveCount(1);
 });
 
+test('switches between generations, compact families and centered tree layouts, and remembers the mode', async ({ page, request }) => {
+  const name = uniqueName('E2E Modes');
+  const project = await apiCreate(request, { template: 'demo', name });
+  await page.goto(`/project/${project.id}`, { waitUntil: 'networkidle' });
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+
+  const select = page.locator('.layout-mode-select');
+  await expect(select).toBeVisible();
+  await expect(select).toHaveValue('generations');
+  const card = page.locator('.rl-node[data-person-id="demo_giuseppe"]');
+  const readTransform = async (): Promise<string> => (await card.getAttribute('transform')) ?? '';
+  const generationTransform = await readTransform();
+
+  await select.selectOption('compact');
+  await expect(select).toHaveValue('compact');
+  await expect.poll(readTransform).not.toBe(generationTransform);
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+  const compactTransform = await readTransform();
+  // The editor reports the real generation count even though compact mode has no row bands.
+  await expect(page.locator('.canvas-stats')).toContainText('4');
+  await expect(page.locator('.canvas-stats')).toContainText('generations');
+
+  await select.selectOption('center');
+  await expect(select).toHaveValue('center');
+  await expect.poll(readTransform).not.toBe(compactTransform);
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+  const centerTransform = await readTransform();
+
+  // The chosen mode is remembered after a reload.
+  await page.reload({ waitUntil: 'networkidle' });
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+  await expect(page.locator('.layout-mode-select')).toHaveValue('center');
+  await expect(card).toHaveAttribute('transform', centerTransform);
+
+  await page.locator('.layout-mode-select').selectOption('generations');
+  await expect(page.locator('.layout-mode-select')).toHaveValue('generations');
+  await expect.poll(readTransform).toBe(generationTransform);
+});
+
 test('exports a print-ready PNG, a one-page PDF poster and an SVG vector file', async ({ page, request }, testInfo) => {
   test.skip(testInfo.project.name === 'mobile', 'Full-size downloads are exercised on desktop.');
 

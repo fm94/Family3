@@ -387,7 +387,7 @@ export function renderExportSvg(
 
   const living = project.people.filter((p) => !p.deceased).length;
   const deceased = project.people.length - living;
-  const generations = Math.max(1, layout.rows.length);
+  const generations = Math.max(1, layout.maxLevel + 1);
   const subtitle = `${plural(project.people.length, 'person', 'people')} · ${plural(generations, 'generation', 'generations')} · ${living} living · ${deceased} deceased`;
 
   const extraDefs = `
