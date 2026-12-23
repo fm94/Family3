@@ -10,7 +10,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import type { FamilyProject } from '../shared/types';
-import type { FamilyLayout } from '../shared/layout';
+import { unionConnectorPath, type FamilyLayout } from '../shared/layout';
 import { Icon } from './Icon';
 
 /* ───────────────────────────── types & constants ───────────────────────────── */
@@ -116,18 +116,20 @@ function MiniMap({ project, layout, view, size, onNavigate }: MiniMapProps) {
       >
         <rect x="0.5" y="0.5" width={width - 1} height={height - 1} rx="9" fill="#FBF7F0" stroke="#E0D6C7" />
         <g transform={`translate(${offsetX} ${offsetY}) scale(${scale})`}>
-          {layout.unions.map((union) => (
-            <path
-              key={union.id}
-              d={`M ${union.minX} ${union.busY} H ${union.maxX} ${union.childPoints
-                .map((pt) => `M ${pt.x} ${union.busY} V ${pt.y}`)
-                .join(' ')} ${union.partnerPoints.map((pt) => `M ${pt.x} ${pt.y} V ${union.busY}`).join(' ')}`}
-              fill="none"
-              stroke="#BCAF9C"
-              strokeWidth={1.6 / scale}
-              opacity="0.75"
-            />
-          ))}
+          {layout.unions.map((union) => {
+            const d = unionConnectorPath(union);
+            if (!d) return null;
+            return (
+              <path
+                key={union.id}
+                d={d}
+                fill="none"
+                stroke="#BCAF9C"
+                strokeWidth={1.6 / scale}
+                opacity="0.75"
+              />
+            );
+          })}
           {[...layout.people.values()].map((lp) => (
             <rect
               key={lp.id}

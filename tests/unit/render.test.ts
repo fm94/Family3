@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { createDemoProject } from '../../src/shared/demo';
-import { buildLayout } from '../../src/shared/layout';
+import {
+  buildLayout,
+  unionConnectorGeometry,
+  unionConnectorPath,
+} from '../../src/shared/layout';
+import {
+  addChild,
+  addPartner,
+  addStandalonePerson,
+  createEmptyProject,
+} from '../../src/shared/ops';
 import {
   EXPORT_FOOTER_HEIGHT,
   EXPORT_HEADER_HEIGHT,
@@ -60,6 +70,35 @@ describe('SVG rendering', () => {
     expect(countMatches(selected, /rl-node--selected/g)).toBe(1);
     // The selected person's group specifically carries the class.
     expect(selected).toMatch(/class="rl-node rl-node--living rl-node--selected" data-person-id="demo_elena"/);
+  });
+
+  it('draws the side-by-side marriage line and central drop in editor and export SVGs', () => {
+    let project = createEmptyProject('Connector render');
+    const first = addStandalonePerson(project, { givenName: 'Ada', familyName: 'Line' });
+    project = first.project;
+    const second = addPartner(project, first.personId, { givenName: 'Bo', familyName: 'Line' });
+    project = second.project;
+    const child = addChild(project, first.personId, second.personId, { givenName: 'Cyd', familyName: 'Line' });
+    project = child.project;
+    const localLayout = buildLayout(project);
+    const union = localLayout.unions[0];
+    const geometry = unionConnectorGeometry(union);
+    expect(geometry.marriage).not.toBeNull();
+    expect(geometry.stem).not.toBeNull();
+    const path = unionConnectorPath(union);
+    const expected = `<path class="rl-union" data-union-id="${union.id}" d="${path}"/>`;
+
+    const editorSvg = renderTreeSvg(project, localLayout, { interactive: true });
+    expect(editorSvg).toContain(expected);
+    expect(editorSvg).not.toContain('M NaN');
+
+    const exportSvg = renderExportSvg(project, localLayout, {
+      includeChrome: true,
+      exportedAt: new Date(2026, 11, 22),
+    });
+    expect(exportSvg.svg).toContain(expected);
+    const countUnions = (exportSvg.svg.match(/class="rl-union"/g) ?? []).length;
+    expect(countUnions).toBe(1);
   });
 
   it('is deterministic', () => {

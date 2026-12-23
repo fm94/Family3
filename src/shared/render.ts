@@ -3,6 +3,7 @@ import { GENDER_LABELS } from './types';
 import {
   CARD_H,
   CARD_W,
+  unionConnectorPath,
   type FamilyLayout,
   type LayoutPerson,
   type LayoutUnion,
@@ -142,18 +143,9 @@ function treeDefs(prefix: string, people: Person[]): string {
 /* ───────────────────────────── connectors ──────────────────────────────────── */
 
 function renderUnion(union: LayoutUnion): string {
-  const parts: string[] = [];
-  for (const point of union.partnerPoints) {
-    parts.push(`M ${point.x.toFixed(2)} ${point.y.toFixed(2)} L ${point.x.toFixed(2)} ${union.busY.toFixed(2)}`);
-  }
-  if (union.maxX - union.minX > 0.5) {
-    parts.push(`M ${union.minX.toFixed(2)} ${union.busY.toFixed(2)} L ${union.maxX.toFixed(2)} ${union.busY.toFixed(2)}`);
-  }
-  for (const point of union.childPoints) {
-    parts.push(`M ${point.x.toFixed(2)} ${union.busY.toFixed(2)} L ${point.x.toFixed(2)} ${point.y.toFixed(2)}`);
-  }
-  if (parts.length === 0) return '';
-  return `<path class="rl-union" data-union-id="${escapeXml(union.id)}" d="${parts.join(' ')}"/>`;
+  const d = unionConnectorPath(union);
+  if (!d) return '';
+  return `<path class="rl-union" data-union-id="${escapeXml(union.id)}" d="${d}"/>`;
 }
 
 /* ───────────────────────────── markers ─────────────────────────────────────── */

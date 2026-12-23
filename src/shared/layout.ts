@@ -5,7 +5,8 @@ import type { Person, Union } from './types';
 
 export const CARD_W = 236;
 export const CARD_H = 96;
-export const PARTNER_GAP = 28;
+/** Gap between partners — wide enough for a readable side-by-side marriage line and drop. */
+export const PARTNER_GAP = 48;
 export const BLOCK_GAP = 64;
 const TOP_PAD = 46;
 const BOTTOM_PAD = 64;
@@ -66,6 +67,105 @@ export interface FamilyLayout {
   maxLevel: number;
   /** x coordinate reserved for generation labels. */
   gutter: number;
+}
+
+/**
+ * How a union is drawn:
+ * - a married couple that sits side by side gets a horizontal line between the two cards at
+ *   mid-height, and (when there are children) a single vertical line dropping from the middle
+ *   of that marriage line to the children's bus;
+ * - a single parent, or partners who are not adjacent in a multi-partner block, falls back to
+ *   vertical drops from each partner's card bottom down to a shared bus.
+ */
+export interface UnionConnectorGeometry {
+  style: 'couple' | 'fallback';
+  marriage: { x1: number; x2: number; y: number } | null;
+  stem: { x: number; y1: number; y2: number } | null;
+  drops: Array<{ x: number; y1: number; y2: number }>;
+  bus: { x1: number; x2: number; y: number } | null;
+  childDrops: Array<{ x: number; y1: number; y2: number }>;
+}
+
+/** True when a union's two partners are side by side at the standard partner spacing. */
+export function partnersSitTogether(union: Pick<LayoutUnion, 'partnerPoints'>): boolean {
+  const points = union.partnerPoints;
+  if (points.length !== 2) return false;
+  return Math.abs(Math.abs(points[0].x - points[1].x) - (CARD_W + PARTNER_GAP)) < 0.5;
+}
+
+/** Pure connector geometry shared by the editor, the minimap and all exports. */
+export function unionConnectorGeometry(union: LayoutUnion): UnionConnectorGeometry {
+  const partners = [...union.partnerPoints].sort((a, b) => a.x - b.x);
+  const children = [...union.childPoints].sort((a, b) => a.x - b.x);
+  const childDrops = children.map((point) => ({ x: point.x, y1: union.busY, y2: point.y }));
+
+  if (partners.length === 0) {
+    return { style: 'fallback', marriage: null, stem: null, drops: [], bus: null, childDrops };
+  }
+
+  if (partnersSitTogether(union)) {
+    const [left, right] = partners;
+    const centerY = left.y - CARD_H / 2;
+    const marriage = {
+      x1: left.x + CARD_W / 2,
+      x2: right.x - CARD_W / 2,
+      y: centerY,
+    };
+    if (children.length === 0) {
+      // A marriage line on its own — no dangling vertical until a child is added.
+      return { style: 'couple', marriage, stem: null, drops: [], bus: null, childDrops: [] };
+    }
+    // The drop leaves from the exact middle of the marriage line (also the union anchor).
+    const stemX = (left.x + right.x) / 2;
+    const xs = [stemX, ...children.map((point) => point.x)];
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    return {
+      style: 'couple',
+      marriage,
+      stem: { x: stemX, y1: centerY, y2: union.busY },
+      drops: [],
+      bus: maxX - minX > 0.5 ? { x1: minX, x2: maxX, y: union.busY } : null,
+      childDrops,
+    };
+  }
+
+  // Single parent, or a non-adjacent partnership inside a larger block.
+  const drops = partners.map((point) => ({ x: point.x, y1: point.y, y2: union.busY }));
+  const xs = [...drops.map((drop) => drop.x), ...children.map((point) => point.x)];
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  return {
+    style: 'fallback',
+    marriage: null,
+    stem: null,
+    drops,
+    bus: maxX - minX > 0.5 ? { x1: minX, x2: maxX, y: union.busY } : null,
+    childDrops,
+  };
+}
+
+function pathNumber(value: number): string {
+  return String(Math.round(value * 100) / 100);
+}
+
+/** SVG path data for a union connector, using the shared geometry above. */
+export function unionConnectorPath(union: LayoutUnion): string {
+  const geometry = unionConnectorGeometry(union);
+  const parts: string[] = [];
+  const line = (x1: number, y1: number, x2: number, y2: number) => {
+    parts.push(`M ${pathNumber(x1)} ${pathNumber(y1)} L ${pathNumber(x2)} ${pathNumber(y2)}`);
+  };
+  if (geometry.marriage) {
+    line(geometry.marriage.x1, geometry.marriage.y, geometry.marriage.x2, geometry.marriage.y);
+  }
+  if (geometry.stem) {
+    line(geometry.stem.x, geometry.stem.y1, geometry.stem.x, geometry.stem.y2);
+  }
+  for (const drop of geometry.drops) line(drop.x, drop.y1, drop.x, drop.y2);
+  if (geometry.bus) line(geometry.bus.x1, geometry.bus.y, geometry.bus.x2, geometry.bus.y);
+  for (const drop of geometry.childDrops) line(drop.x, drop.y1, drop.x, drop.y2);
+  return parts.join(' ');
 }
 
 export const EMPTY_LAYOUT: FamilyLayout = {
@@ -635,6 +735,8 @@ export function buildLayout(project: Topology): FamilyLayout {
     minX: number;
     maxX: number;
     anchorX: number;
+    /** Childless side-by-side couples only draw a marriage line, so they need no bus lane. */
+    needsLane: boolean;
   }
   const pending: PendingUnion[] = [];
   for (const union of unionWithPartners) {
@@ -644,6 +746,8 @@ export function buildLayout(project: Topology): FamilyLayout {
     const all = [...partnerXs, ...childXs];
     if (all.length === 0) continue;
     const level = generations.personLevel.get(union.partners[0]) ?? 0;
+    const adjacentCouple =
+      partnerXs.length === 2 && Math.abs(Math.abs(partnerXs[0] - partnerXs[1]) - (CARD_W + PARTNER_GAP)) < 0.5;
     pending.push({
       union,
       level,
@@ -653,11 +757,16 @@ export function buildLayout(project: Topology): FamilyLayout {
       minX: Math.min(...all),
       maxX: Math.max(...all),
       anchorX: average(partnerXs),
+      needsLane: union.children.length > 0 || !adjacentCouple,
     });
   }
   const laneEndsByLevel = new Map<number, number[]>();
   const maxLaneByLevel = new Map<number, number>();
   for (const entry of [...pending].sort((a, b) => a.minX - b.minX || a.maxX - b.maxX || a.union.id.localeCompare(b.union.id))) {
+    if (!entry.needsLane) {
+      entry.lane = 0;
+      continue;
+    }
     const start = entry.minX - 12;
     const end = entry.maxX + 12;
     const laneEnds = laneEndsByLevel.get(entry.level) ?? [];

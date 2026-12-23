@@ -1,6 +1,12 @@
 import { memo, useMemo } from 'react';
 import type { Person, ProjectPreview } from '../shared/types';
-import { buildLayout, CARD_H, CARD_W, type FamilyLayout } from '../shared/layout';
+import {
+  buildLayout,
+  CARD_H,
+  CARD_W,
+  unionConnectorPath,
+  type FamilyLayout,
+} from '../shared/layout';
 import { initialsOf } from '../shared/model';
 import { escapeXml, truncateToWidth } from '../shared/render';
 
@@ -14,11 +20,8 @@ function renderMiniTree(preview: ProjectPreview, layout: FamilyLayout): string {
   const byId = new Map(preview.people.map((person) => [person.id, person]));
   const connectors = layout.unions
     .map((union) => {
-      const parts: string[] = [];
-      for (const point of union.partnerPoints) parts.push(`M ${point.x.toFixed(1)} ${point.y.toFixed(1)} V ${union.busY.toFixed(1)}`);
-      if (union.maxX - union.minX > 0.5) parts.push(`M ${union.minX.toFixed(1)} ${union.busY.toFixed(1)} H ${union.maxX.toFixed(1)}`);
-      for (const point of union.childPoints) parts.push(`M ${point.x.toFixed(1)} ${union.busY.toFixed(1)} V ${point.y.toFixed(1)}`);
-      return parts.length ? `<path d="${parts.join(' ')}"/>` : '';
+      const d = unionConnectorPath(union);
+      return d ? `<path d="${d}"/>` : '';
     })
     .join('');
 

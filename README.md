@@ -124,8 +124,8 @@ Press **Export** in the top bar (enabled once the tree has at least one person):
 
 | Format | What you get |
 | --- | --- |
-| **PNG image** | A raster of the entire tree at 1×, 2× or 3×. The demo (35 people) at 2× is 8,590 × 2,040 px. Warm paper background, ideal for sharing, slides or printing. |
-| **PDF poster** | One large landscape or portrait page containing the whole tree at about 150 DPI. The demo poster is 57.3 × 13.6 in. Print it with “fit to page” for A4/Letter or send the single page to a poster printer. |
+| **PNG image** | A raster of the entire tree at 1×, 2× or 3×. The demo (35 people) at 2× is 8,782 × 2,040 px. Warm paper background, ideal for sharing, slides or printing. |
+| **PDF poster** | One large landscape or portrait page containing the whole tree at about 150 DPI. The demo poster is 58.5 × 13.6 in. Print it with “fit to page” for A4/Letter or send the single page to a poster printer. |
 | **SVG vector** | Resolution-independent output with embedded fonts and photos. Opens in browsers, Inkscape, Illustrator, Affinity and Figma; useful for very large trees or further editing. |
 
 **Poster framing** adds the family name, a small legend (living / deceased / female / male / non-binary), the export date and a footer to any format; switch it off for a bare tree with just the paper background.
@@ -207,7 +207,9 @@ tests/
 
 A few design decisions that matter:
 
-- **Layout is computed, not dragged.** People joined by a partner union form a generation group; parent→child edges form a DAG whose longest path fixes each group’s generation. Within a row, cards are grouped into blocks (two partners sit side by side with a fixed gap) and a projected-gradient solver (FISTA) moves the blocks to satisfy no-overlap constraints while keeping each union’s anchor as close as possible to the mean position of its children. When two parent couples cannot both sit centred above a married couple, they flank the couple symmetrically instead of overlapping — a common real genealogy case. Connector buses get lanes so lines rarely cross; all geometry is deterministic, so refreshes and exports never reshuffle the tree.
+- **Layout is computed, not dragged.** People joined by a partner union form a generation group; parent→child edges form a DAG whose longest path fixes each group’s generation. Within a row, cards are grouped into blocks (two partners sit side by side with a fixed gap) and a projected-gradient solver (FISTA) moves the blocks to satisfy no-overlap constraints while keeping each union’s anchor as close as possible to the mean position of its children. When two parent couples cannot both sit centred above a married couple, they flank the couple symmetrically instead of overlapping — a common real genealogy case.
+- **Marriage lines and child drops.** Married partners who sit side by side are joined by a horizontal line between the facing card edges at mid-height. When they have children, a single vertical stem drops from the exact middle of that line to the children’s shared bar, then lines descend to each child. Couples without children show just the marriage line. A single-parent family (or a non-adjacent partner in a three-partner block) falls back to drops from the card bottom, so every relationship stays readable. Connector buses get lanes so lines rarely cross.
+- **Everything is deterministic**, so refreshes and exports never reshuffle the tree or its connectors.
 - **One renderer for editor and export.** `renderTreeSvg` and `renderExportSvg` build the same cards from the layout. The editor adds invisible hit areas, selection ring and ••• menu; export swaps those for poster framing and embeds the same web fonts.
 - **Optimistic concurrency on the server.** Every project has a `revision`; `PUT /api/projects/:id` requires `baseRevision` and returns `409` with the current server copy when stale. The UI turns that into the three-way conflict dialog. Writes use a temporary file + rename so a crash cannot leave a half-written tree.
 - **No framework on the server, no database.** Express 5 plus JSON files. The entire app is a single Node process, which makes it easy to run on a laptop, a Raspberry Pi or a small VPS.

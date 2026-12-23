@@ -6,6 +6,9 @@ import {
   PARTNER_GAP,
   buildLayout,
   layoutTopologyKey,
+  partnersSitTogether,
+  unionConnectorGeometry,
+  unionConnectorPath,
   type FamilyLayout,
 } from '../../src/shared/layout';
 import {
@@ -280,6 +283,30 @@ describe('family tree layout', () => {
     const centreUnions = layout.unions.filter((u) => u.partners.includes(centre.personId));
     expect(centreUnions).toHaveLength(4);
     for (const childId of children) expect(layout.people.get(childId)?.level).toBe(1);
+
+    // Side-by-side pairs use the marriage-line style; in a three-partner star the partner who
+    // cannot sit next to the centre uses the bracket fallback without losing the relationship.
+    const coupleUnions = centreUnions.filter((u) => u.partners.length === 2 && partnersSitTogether(u));
+    const separatedUnions = centreUnions.filter((u) => u.partners.length === 2 && !partnersSitTogether(u));
+    expect(coupleUnions.length).toBeGreaterThanOrEqual(2);
+    expect(separatedUnions.length).toBeGreaterThanOrEqual(1);
+    for (const union of coupleUnions) {
+      const geometry = unionConnectorGeometry(union);
+      expect(geometry.style).toBe('couple');
+      expect(geometry.marriage).not.toBeNull();
+      expect(geometry.stem).not.toBeNull();
+      expect(geometry.drops).toEqual([]);
+      expect(geometry.bus).not.toBeNull();
+    }
+    for (const union of separatedUnions) {
+      const geometry = unionConnectorGeometry(union);
+      expect(geometry.style).toBe('fallback');
+      expect(geometry.marriage).toBeNull();
+      expect(geometry.stem).toBeNull();
+      expect(geometry.drops).toHaveLength(2);
+      expect(geometry.bus).not.toBeNull();
+      expect(geometry.childDrops).toHaveLength(1);
+    }
   });
 
   it('joins two root families through a marriage and keeps both sets of parents above the couple', () => {
@@ -337,6 +364,137 @@ describe('family tree layout', () => {
     // The shared child is centred below the couple's union.
     const couple = layout.unions.find((u) => u.partners.includes(c1.personId) && u.partners.includes(c2.personId));
     expect(Math.abs((couple?.anchorX ?? 0) - (grand?.centerX ?? 0))).toBeLessThan(1);
+  });
+
+  it('connects side-by-side partners with a line at mid-height and one central drop to their children', () => {
+    let project = createEmptyProject('Marriage line');
+    const first = addStandalonePerson(project, { givenName: 'Ada', familyName: 'Line' });
+    project = first.project;
+    const second = addPartner(project, first.personId, { givenName: 'Bo', familyName: 'Line' });
+    project = second.project;
+    const childOne = addChild(project, first.personId, second.personId, { givenName: 'Cyd' });
+    project = childOne.project;
+    const childTwo = addChild(project, first.personId, second.personId, { givenName: 'Dee' });
+    project = childTwo.project;
+
+    const layout = buildLayout(project);
+    const union = layout.unions[0];
+    const cardA = layout.people.get(first.personId)!;
+    const cardB = layout.people.get(second.personId)!;
+    const left = cardA.x < cardB.x ? cardA : cardB;
+    const right = cardA.x < cardB.x ? cardB : cardA;
+    const centerY = layout.rows[0].centerY;
+    const geometry = unionConnectorGeometry(union);
+
+    expect(partnersSitTogether(union)).toBe(true);
+    expect(geometry.style).toBe('couple');
+
+    // Horizontal line straight between the facing edges of the two cards, at their vertical middle.
+    expect(geometry.marriage).not.toBeNull();
+    const marriage = geometry.marriage!;
+    expect(marriage.y).toBeCloseTo(centerY, 5);
+    expect(marriage.x1).toBeCloseTo(left.x + CARD_W, 5);
+    expect(marriage.x2).toBeCloseTo(right.x, 5);
+    expect(marriage.x2 - marriage.x1).toBeCloseTo(PARTNER_GAP, 5);
+    expect(marriage.x2 - marriage.x1).toBeGreaterThanOrEqual(44);
+
+    // One vertical line drops from the exact middle of the marriage line down to the child bus.
+    const midpoint = (marriage.x1 + marriage.x2) / 2;
+    expect(geometry.stem).not.toBeNull();
+    const stem = geometry.stem!;
+    expect(stem.x).toBeCloseTo(midpoint, 5);
+    expect(stem.x).toBeCloseTo(union.anchorX, 5);
+    expect(stem.y1).toBeCloseTo(centerY, 5);
+    expect(stem.y2).toBeCloseTo(union.busY, 5);
+    expect(stem.y2).toBeGreaterThan(left.y + CARD_H);
+    // Nothing leaves the bottom of either partner card when the couple sits together.
+    expect(geometry.drops).toEqual([]);
+
+    // The bus spans the stem and the children; each child gets a line up to their card top.
+    const kids = [layout.people.get(childOne.personId)!, layout.people.get(childTwo.personId)!];
+    expect(geometry.bus).not.toBeNull();
+    const bus = geometry.bus!;
+    expect(bus.y).toBeCloseTo(union.busY, 5);
+    expect(bus.x1).toBeCloseTo(Math.min(stem.x, ...kids.map((kid) => kid.centerX)), 5);
+    expect(bus.x2).toBeCloseTo(Math.max(stem.x, ...kids.map((kid) => kid.centerX)), 5);
+    expect(geometry.childDrops).toHaveLength(2);
+    for (const kid of kids) {
+      expect(geometry.childDrops).toContainEqual({ x: kid.centerX, y1: union.busY, y2: kid.y });
+    }
+
+    // The SVG path carries exactly those segments, starting with the marriage line.
+    const fmt = (value: number) => String(Math.round(value * 100) / 100);
+    const expectedPath = [
+      `M ${fmt(marriage.x1)} ${fmt(centerY)} L ${fmt(marriage.x2)} ${fmt(centerY)}`,
+      `M ${fmt(stem.x)} ${fmt(stem.y1)} L ${fmt(stem.x)} ${fmt(stem.y2)}`,
+      `M ${fmt(bus.x1)} ${fmt(bus.y)} L ${fmt(bus.x2)} ${fmt(bus.y)}`,
+      ...geometry.childDrops.map((drop) => `M ${fmt(drop.x)} ${fmt(drop.y1)} L ${fmt(drop.x)} ${fmt(drop.y2)}`),
+    ].join(' ');
+    expect(unionConnectorPath(union)).toBe(expectedPath);
+    for (const card of [left, right]) {
+      // No line at a partner card's bottom centre (the old bracket style is gone for couples).
+      expect(unionConnectorPath(union)).not.toContain(`M ${fmt(card.centerX)} ${fmt(card.y + CARD_H)} L`);
+    }
+  });
+
+  it('draws only the side-by-side marriage line for a couple without children', () => {
+    let project = createEmptyProject('Newlyweds');
+    const first = addStandalonePerson(project, { givenName: 'Ada' });
+    project = first.project;
+    const second = addPartner(project, first.personId, { givenName: 'Bo' });
+    project = second.project;
+
+    const layout = buildLayout(project);
+    const union = layout.unions[0];
+    const geometry = unionConnectorGeometry(union);
+    const cardA = layout.people.get(first.personId)!;
+    const cardB = layout.people.get(second.personId)!;
+    const left = cardA.x < cardB.x ? cardA : cardB;
+    const right = cardA.x < cardB.x ? cardB : cardA;
+
+    expect(geometry.style).toBe('couple');
+    expect(geometry.marriage).not.toBeNull();
+    expect(geometry.marriage!.x1).toBeCloseTo(left.x + CARD_W, 5);
+    expect(geometry.marriage!.x2).toBeCloseTo(right.x, 5);
+    expect(geometry.marriage!.y).toBeCloseTo(layout.rows[0].centerY, 5);
+    // No dangling drop, bus or card-bottom brackets until a child is linked.
+    expect(geometry.stem).toBeNull();
+    expect(geometry.bus).toBeNull();
+    expect(geometry.drops).toEqual([]);
+    expect(geometry.childDrops).toEqual([]);
+    const fmt = (value: number) => String(Math.round(value * 100) / 100);
+    expect(unionConnectorPath(union)).toBe(
+      `M ${fmt(geometry.marriage!.x1)} ${fmt(geometry.marriage!.y)} L ${fmt(geometry.marriage!.x2)} ${fmt(geometry.marriage!.y)}`,
+    );
+    expect(union.lane).toBe(0);
+  });
+
+  it('keeps a vertical drop from the card bottom for a single-parent family', () => {
+    let project = createEmptyProject('Single parent line');
+    const parent = addStandalonePerson(project, { givenName: 'Parent' });
+    project = parent.project;
+    const childOne = addChild(project, parent.personId, null, { givenName: 'Child One' });
+    project = childOne.project;
+    const childTwo = addChild(project, parent.personId, null, { givenName: 'Child Two' });
+    project = childTwo.project;
+    const layout = buildLayout(project);
+    const union = layout.unions[0];
+    const parentCard = layout.people.get(parent.personId)!;
+    const kids = [layout.people.get(childOne.personId)!, layout.people.get(childTwo.personId)!];
+    const geometry = unionConnectorGeometry(union);
+
+    expect(geometry.style).toBe('fallback');
+    expect(geometry.marriage).toBeNull();
+    expect(geometry.stem).toBeNull();
+    expect(geometry.drops).toEqual([
+      { x: parentCard.centerX, y1: parentCard.y + CARD_H, y2: union.busY },
+    ]);
+    expect(geometry.bus).not.toBeNull();
+    expect(geometry.bus!.x1).toBeCloseTo(Math.min(...kids.map((kid) => kid.centerX)), 5);
+    expect(geometry.bus!.x2).toBeCloseTo(Math.max(...kids.map((kid) => kid.centerX)), 5);
+    expect(geometry.childDrops).toHaveLength(2);
+    // The parent's own drop is centred directly on the card.
+    expect(geometry.drops[0]!.x).toBeCloseTo(parentCard.centerX, 5);
   });
 
   it('lays out a larger 4-generation tree quickly and cleanly', () => {
