@@ -488,23 +488,19 @@ describe('readable generation-row layout', () => {
       const next = childBlocks[i][0];
       expect(next.x - (prev.x + CARD_W)).toBeCloseTo(BLOCK_GAP, 2);
     }
-    // The parent couple is centered over the mean of the three child blocks.
-    const blockCenter = (block: LayoutPerson[]): number => {
-      const left = block[0].x;
-      const right = block[block.length - 1].x + CARD_W;
-      return (left + right) / 2;
-    };
-    const meanBlockCenter = childBlocks.reduce((sum, block) => sum + blockCenter(block), 0) / childBlocks.length;
-    expect(Math.abs(parentCenter - meanBlockCenter)).toBeLessThan(3);
+    // The parent couple is centered over the midpoint of the outer children's own cards —
+    // spouses in a child's block do not pull the parent couple sideways.
+    const kidCards = kids.personIds
+      .map((id) => layout.people.get(id) as LayoutPerson)
+      .sort((a, b) => a.centerX - b.centerX);
+    const outerChildMidpoint = ((kidCards[0] as LayoutPerson).centerX + (kidCards[2] as LayoutPerson).centerX) / 2;
+    expect(Math.abs(parentCenter - outerChildMidpoint)).toBeLessThan(0.5);
     // Parents sit side by side with a marriage line.
     expect(Math.abs(parentCards[0].centerX - parentCards[1].centerX)).toBeCloseTo(CARD_W + PARTNER_GAP, 2);
     expect(layout.unions.find((u) => u.partners.includes(parentA.personId))?.marriage).not.toBeNull();
   });
 
-  it('centers an only child exactly and centers unequal sibling blocks on their outer midpoint', () => {
-    const blockCenterOf = (block: LayoutPerson[]): number =>
-      (block[0].x + block[block.length - 1].x + CARD_W) / 2;
-
+  it('centers an only child card exactly (straight link) and unequal siblings on their outer card midpoint', () => {
     // Only child (who has a spouse) must sit exactly under the parent couple, even though the
     // parent block itself has a single grandparent above it.
     let project = createEmptyProject('Only child centered');
@@ -523,12 +519,15 @@ describe('readable generation-row layout', () => {
     const parentCard = layout.people.get(parent.personId) as LayoutPerson;
     const spouseCard = layout.people.get(spouse.personId) as LayoutPerson;
     const parentCenter = (parentCard.centerX + spouseCard.centerX) / 2;
-    const onlyBlock = rowBlocks(layout, 2).find((block) => block.some((card) => card.id === only.personId));
-    expect(onlyBlock).toBeDefined();
-    expect(Math.abs(parentCenter - blockCenterOf(onlyBlock as LayoutPerson[]))).toBeLessThan(0.5);
+    const onlyCard = layout.people.get(only.personId) as LayoutPerson;
+    expect(Math.abs(parentCenter - onlyCard.centerX)).toBeLessThan(0.5);
+    // The parent anchor and the only child's card share an x, so the link drops straight down.
+    const onlyUnion = layout.unions.find((union) => union.partners.includes(parent.personId));
+    expect(onlyUnion).toBeDefined();
+    expect(Math.abs((onlyUnion as (typeof layout.unions)[number]).anchorX - (onlyUnion as (typeof layout.unions)[number]).childPoints[0]!.x)).toBeLessThan(0.5);
 
-    // Unequal sibling block widths (single child + married child) still center on the midpoint of
-    // the outer block centres, not on a mean shifted by block size.
+    // Unequal sibling widths (single child + married child) still center on the midpoint of the
+    // outer children's own cards, not on a block-weighted mean.
     let wide = createEmptyProject('Unequal siblings centered');
     const pa = addStandalonePerson(wide, { givenName: 'PA', gender: 'male' });
     wide = pa.project;
@@ -546,9 +545,9 @@ describe('readable generation-row layout', () => {
     const paCard = wideLayout.people.get(pa.personId) as LayoutPerson;
     const pbCard = wideLayout.people.get(pb.personId) as LayoutPerson;
     const parentMid = (paCard.centerX + pbCard.centerX) / 2;
-    const blocks = rowBlocks(wideLayout, 1);
-    expect(blocks).toHaveLength(2);
-    const outerMidpoint = ((blockCenterOf(blocks[0] as LayoutPerson[]) + blockCenterOf(blocks[1] as LayoutPerson[])) / 2);
+    const singleKidCard = wideLayout.people.get(kids.personIds[0] as string) as LayoutPerson;
+    const marriedKidCard = wideLayout.people.get(kids.personIds[1] as string) as LayoutPerson;
+    const outerMidpoint = (singleKidCard.centerX + marriedKidCard.centerX) / 2;
     expect(Math.abs(parentMid - outerMidpoint)).toBeLessThan(0.5);
   });
 
@@ -593,10 +592,10 @@ describe('readable generation-row layout', () => {
       row.find((block) => block.some((card) => card.id === personId)) as LayoutPerson[];
     const blockCenterOf = (block: LayoutPerson[]): number =>
       (block[0].x + block[block.length - 1].x + CARD_W) / 2;
-    const kidABlock = blockOf(kids.personIds[0] as string);
+    const kidACard = layout.people.get(kids.personIds[0] as string) as LayoutPerson;
     const kidBBlock = blockOf(kids.personIds[1] as string);
-    const kidCBlock = blockOf(kids.personIds[2] as string);
-    const localMidpoint = (blockCenterOf(kidABlock) + blockCenterOf(kidCBlock)) / 2;
+    const kidCCard = layout.people.get(kids.personIds[2] as string) as LayoutPerson;
+    const localMidpoint = (kidACard.centerX + kidCCard.centerX) / 2;
     expect(Math.abs(parentCenter - localMidpoint)).toBeLessThan(0.5);
     // KidB's shared couple block belongs to the other family's run and stays visibly apart.
     expect(Math.abs(blockCenterOf(kidBBlock) - parentCenter)).toBeGreaterThan(600);

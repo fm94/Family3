@@ -795,18 +795,26 @@ function solveBlockCenters(
   return current;
 }
 
+interface CenterTarget {
+  block: string;
+  /** Child card centre offset inside the child block. */
+  offset: number;
+  /** 1 for an only child; 0.5 each for the outer first/last children of a group. */
+  weight: number;
+}
+
 interface LocalCenterConstraint {
   parent: string;
-  /** One child block, or the outer first/last child blocks of the local group. */
-  children: string[];
+  targets: CenterTarget[];
 }
 
 /**
  * Enforce parent-centred child groups as hard conditions: every parent block with locally owned
- * children has its centre equal to the midpoint of the outer children blocks (or exactly on a
- * single child). Cyclic orthogonal projections alternate those equalities with the per-row
- * order/minimum-gap projection; starting from the compact solver result, this leaves empty space
- * between families wherever needed instead of compromising the centering.
+ * children has its centre equal to the midpoint of the outer children's own cards (or exactly on
+ * an only child's card). Spouses in a child's block do not pull the parent sideways, so a link to
+ * an only child (or to the outer children) runs straight down. Cyclic orthogonal projections
+ * alternate those equalities with the per-row order/minimum-gap projection; gaps between
+ * unrelated families open as needed instead of compromising the centring.
  */
 function enforceLocalCentering(
   blocks: Map<string, Block>,
@@ -833,46 +841,38 @@ function enforceLocalCentering(
       row.forEach((id, i) => x.set(id, (projected[i] ?? 0) + (offsets[i] ?? 0)));
     });
   };
+  const constraintResidual = (constraint: LocalCenterConstraint): number => {
+    let residual = x.get(constraint.parent) ?? 0;
+    for (const target of constraint.targets) {
+      residual -= target.weight * ((x.get(target.block) ?? 0) + target.offset);
+    }
+    return residual;
+  };
   const residual = (): number => {
     let worst = 0;
     for (const constraint of constraints) {
-      const parent = x.get(constraint.parent) ?? 0;
-      const child = constraint.children;
-      const target =
-        child.length === 1
-          ? (x.get(child[0] as string) ?? 0)
-          : ((x.get(child[0] as string) ?? 0) + (x.get(child[1] as string) ?? 0)) / 2;
-      worst = Math.max(worst, Math.abs(parent - target));
+      worst = Math.max(worst, Math.abs(constraintResidual(constraint)));
     }
     return worst;
   };
 
   let best = new Map(x);
   let bestResidual = residual();
-  for (let sweep = 0; sweep < 700; sweep += 1) {
+  for (let sweep = 0; sweep < 1200; sweep += 1) {
     for (const constraint of constraints) {
-      const parentId = constraint.parent;
-      const parent = x.get(parentId) ?? 0;
-      if (constraint.children.length === 1) {
-        const childId = constraint.children[0] as string;
-        const child = x.get(childId) ?? 0;
-        const r = parent - child;
-        if (r !== 0) {
-          x.set(parentId, parent - r / 2);
-          x.set(childId, child + r / 2);
-        }
-      } else {
-        const firstId = constraint.children[0] as string;
-        const lastId = constraint.children[1] as string;
-        const first = x.get(firstId) ?? 0;
-        const last = x.get(lastId) ?? 0;
-        const r = parent - (first + last) / 2;
-        if (r !== 0) {
-          const alpha = r / 1.5;
-          x.set(parentId, parent - alpha);
-          x.set(firstId, first + alpha / 2);
-          x.set(lastId, last + alpha / 2);
-        }
+      const r = constraintResidual(constraint);
+      if (Math.abs(r) < 1e-9) continue;
+      const coefficients = new Map<string, number>();
+      coefficients.set(constraint.parent, 1);
+      for (const target of constraint.targets) {
+        coefficients.set(target.block, (coefficients.get(target.block) ?? 0) - target.weight);
+      }
+      let normSquared = 0;
+      for (const coef of coefficients.values()) normSquared += coef * coef;
+      if (normSquared < 1e-12) continue;
+      const alpha = r / normSquared;
+      for (const [id, coef] of coefficients) {
+        x.set(id, (x.get(id) ?? 0) - alpha * coef);
       }
     }
     projectRows();
@@ -1297,13 +1297,40 @@ export function buildLayout(project: Topology, mode: LayoutMode = 'generations')
       }
     }
   }
+  // ── Orient two-partner blocks BEFORE solving child-card centring
+  // Each partner sits toward their own parents' side, judged from the compact base solver.
+  // Doing this before the centring constraints means the solver sees the final left/right card
+  // offsets, so a parent centred over a child's card stays perfectly straight after orientation.
+  for (const block of blocks.values()) {
+    if (block.members.length !== 2) continue;
+    const leftMember = block.members[0] as string;
+    const rightMember = block.members[1] as string;
+    const center = blockCenterRaw.get(block.id) ?? 0;
+    const parentMean = (member: string): number | null => {
+      const parents = [...(memberParents.get(member) ?? [])]
+        .map((id) => blockCenterRaw.get(id))
+        .filter((v): v is number => typeof v === 'number');
+      return parents.length ? average(parents) : null;
+    };
+    const leftParentX = parentMean(leftMember);
+    const rightParentX = parentMean(rightMember);
+    let flip = false;
+    if (leftParentX !== null && rightParentX !== null) {
+      if (Math.abs(leftParentX - rightParentX) > 1) flip = leftParentX > rightParentX;
+    } else if (leftParentX !== null) {
+      flip = leftParentX > center;
+    } else if (rightParentX !== null) {
+      flip = rightParentX < center;
+    }
+    if (flip) block.members = [rightMember, leftMember];
+  }
+
   // ── Parent-centred local child groups
   // Every block owns the children blocks emitted in its row run (primary parent); other parents
   // of a shared child keep a long "complex" link instead of fighting for the same position.
-  // Enforce each parent centred over the outer blocks of its local children list, or exactly on
-  // its only local child, while preserving row order and allowing empty gaps between families.
-  // The constraints are projected to feasibility together with the row order, so centering does
-  // not compress sibling groups or pull parents toward distant outliers.
+  // The centring equalities use the children's own card centres — spouses in a child's block
+  // never pull a parent off a straight parent→child line — and are projected to feasibility
+  // together with the row order.
   {
     const rowIndexByLevel = rows.map((row) => new Map(row.map((id, i) => [id, i])));
     const primaryOwner = new Map<string, string>();
@@ -1324,33 +1351,64 @@ export function buildLayout(project: Topology, mode: LayoutMode = 'generations')
         if (bestParent) primaryOwner.set(id, bestParent);
       }
     }
+    const cardOffsetInBlock = (block: Block, personId: string): number => {
+      const index = block.members.indexOf(personId);
+      if (index < 0) return 0;
+      return index * (CARD_W + PARTNER_GAP) + CARD_W / 2 - block.width / 2;
+    };
     const constraints: LocalCenterConstraint[] = [];
     for (const block of blocks.values()) {
       const childLevel = block.level + 1;
       const levelIndex = rowIndexByLevel[childLevel];
       if (!levelIndex) continue;
-      const localChildren = new Set<string>();
+      interface LocalChildCard {
+        blockId: string;
+        offset: number;
+        rowIndex: number;
+      }
+      const localChildCards: LocalChildCard[] = [];
+      const seenCards = new Set<string>();
       for (const unionId of block.unions) {
         const union = unionById.get(unionId);
         if (!union) continue;
         for (const child of union.children) {
+          if (seenCards.has(child)) continue;
           const childBlockId = groupOf.get(child);
           if (!childBlockId || childBlockId === block.id) continue;
           const childBlock = blocks.get(childBlockId);
           if (!childBlock || childBlock.level !== childLevel) continue;
           if (primaryOwner.get(childBlockId) !== block.id) continue;
-          localChildren.add(childBlockId);
+          const rowIndex = levelIndex.get(childBlockId);
+          if (rowIndex === undefined) continue;
+          seenCards.add(child);
+          localChildCards.push({
+            blockId: childBlockId,
+            offset: cardOffsetInBlock(childBlock, child),
+            rowIndex,
+          });
         }
       }
-      if (localChildren.size === 0) continue;
-      const ordered = [...localChildren].sort(
-        (a, b) => (levelIndex.get(a) ?? 0) - (levelIndex.get(b) ?? 0),
-      );
-      const first = ordered[0] as string;
-      const last = ordered[ordered.length - 1] as string;
+      if (localChildCards.length === 0) continue;
+      localChildCards.sort((a, b) => a.rowIndex - b.rowIndex || a.offset - b.offset);
+      const clusters: LocalChildCard[][] = [];
+      for (const card of localChildCards) {
+        const last = clusters[clusters.length - 1];
+        if (last && card.rowIndex - (last[last.length - 1] as LocalChildCard).rowIndex <= 1) last.push(card);
+        else clusters.push([card]);
+      }
+      clusters.sort((a, b) => b.length - a.length || (a[0] as LocalChildCard).rowIndex - (b[0] as LocalChildCard).rowIndex);
+      const local = clusters[0] as LocalChildCard[];
+      const first = local[0] as LocalChildCard;
+      const last = local[local.length - 1] as LocalChildCard;
       constraints.push({
         parent: block.id,
-        children: first === last ? [first] : [first, last],
+        targets:
+          local.length === 1
+            ? [{ block: first.blockId, offset: first.offset, weight: 1 }]
+            : [
+                { block: first.blockId, offset: first.offset, weight: 0.5 },
+                { block: last.blockId, offset: last.offset, weight: 0.5 },
+              ],
       });
     }
     blockCenterRaw = enforceLocalCentering(blocks, rows, blockCenterRaw, constraints);
@@ -1399,33 +1457,6 @@ export function buildLayout(project: Topology, mode: LayoutMode = 'generations')
       bottom: rowTops[level] + CARD_H,
       centerY: rowTops[level] + CARD_H / 2,
     });
-  }
-
-  // ── Orient two-partner blocks: each partner sits toward their own parents' side
-  for (const block of blocks.values()) {
-    if (block.members.length !== 2) continue;
-    const leftMember = block.members[0];
-    const rightMember = block.members[1];
-    const center = blockCenter.get(block.id) ?? 0;
-    const parentMean = (member: string): number | null => {
-      const parents = [...(memberParents.get(member) ?? [])]
-        .map((id) => blockCenter.get(id))
-        .filter((v): v is number => typeof v === 'number');
-      return parents.length ? average(parents) : null;
-    };
-    const leftParentX = parentMean(leftMember);
-    const rightParentX = parentMean(rightMember);
-    let flip = false;
-    if (leftParentX !== null && rightParentX !== null) {
-      if (Math.abs(leftParentX - rightParentX) > 1) flip = leftParentX > rightParentX;
-    } else if (leftParentX !== null) {
-      // The left member has parents: keep them on the left unless the parents are to the right.
-      flip = leftParentX > center;
-    } else if (rightParentX !== null) {
-      // The right member has parents: keep them on the right unless the parents are to the left.
-      flip = rightParentX < center;
-    }
-    if (flip) block.members = [rightMember, leftMember];
   }
 
   // ── Assign card coordinates
