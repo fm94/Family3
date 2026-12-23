@@ -142,6 +142,27 @@ describe('SVG rendering', () => {
     expect(exported.svg).not.toContain('class="rl-link-end-ring"');
   });
 
+  it('highlights all parent, partner and child connectors of a selected person', () => {
+    const personId = 'demo_elena';
+    const related = layout.unions
+      .filter((union) => union.connectorPath && (union.partners.includes(personId) || union.children.includes(personId)))
+      .map((union) => union.id);
+    expect(related.length).toBeGreaterThanOrEqual(2);
+
+    const svg = renderTreeSvg(demo, layout, { interactive: true, selectedId: personId });
+    const highlightedIds = [...svg.matchAll(/class="rl-union rl-union--selected" data-union-id="([^"]+)"/g)].map(
+      (match) => match[1],
+    );
+    expect(new Set(highlightedIds)).toEqual(new Set(related));
+    expect(highlightedIds).toHaveLength(related.length);
+    expect(countMatches(svg, /class="rl-union-halo"/g)).toBe(related.length);
+    // Only a directly selected link rings its endpoints; person selection keeps the person ring.
+    expect(countMatches(svg, /class="rl-link-end-ring"/g)).toBe(0);
+    expect(countMatches(svg, /class="rl-select-ring"/g)).toBe(1);
+    const plain = renderTreeSvg(demo, layout, { interactive: true });
+    expect(countMatches(plain, /class="rl-union rl-union--selected"/g)).toBe(0);
+  });
+
   it('is deterministic', () => {
     const a = renderTreeSvg(demo, layout, { interactive: true, selectedId: 'demo_marco' });
     const b = renderTreeSvg(demo, layout, { interactive: true, selectedId: 'demo_marco' });

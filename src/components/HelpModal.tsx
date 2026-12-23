@@ -14,7 +14,7 @@ const TIPS: Array<{ icon: IconName; title: string; body: string }> = [
   {
     icon: 'sprout',
     title: 'Let the layout do the work',
-    body: 'Each generation gets its own row, with siblings side by side in the order you entered them and partners next to each other. Tight families stay packed around their local centre instead of being pulled toward distant branches, so separate clusters can be separated by empty space rather than stretching every link. Long links remain only where a relationship truly spans far-apart branches. The diagram grows horizontally as needed. Click any connecting line to highlight that connection and the people at both ends, with a summary chip at the bottom; click the background, press Esc, or select a card to clear it. Where two connector lines cross, a small bridge makes the crossing clear. Nothing is ever dragged into place by hand.',
+    body: 'Each generation gets its own row, with siblings side by side in the order you entered them and partners next to each other. Every parent block sits centred over its children list — exactly over an only child — and families leave empty space between them instead of squeezing every link. A child shared by two far-apart families is a complex connection, so that one link is allowed to stay long. The diagram grows horizontally as needed. Click a person to highlight all of their links (parents, partner and children), or click any connecting line to highlight just that connection and the people at both ends; click the background or press Esc to clear. Where two connector lines cross, a small bridge makes the crossing clear. Nothing is ever dragged into place by hand.',
   },
   {
     icon: 'save',

@@ -721,6 +721,97 @@ function solveBlockCenters(
   return current;
 }
 
+interface LocalCenterConstraint {
+  parent: string;
+  /** One child block, or the outer first/last child blocks of the local group. */
+  children: string[];
+}
+
+/**
+ * Enforce parent-centred child groups as hard conditions: every parent block with locally owned
+ * children has its centre equal to the midpoint of the outer children blocks (or exactly on a
+ * single child). Cyclic orthogonal projections alternate those equalities with the per-row
+ * order/minimum-gap projection; starting from the compact solver result, this leaves empty space
+ * between families wherever needed instead of compromising the centering.
+ */
+function enforceLocalCentering(
+  blocks: Map<string, Block>,
+  rows: string[][],
+  start: Map<string, number>,
+  constraints: LocalCenterConstraint[],
+): Map<string, number> {
+  if (constraints.length === 0) return start;
+  const x = new Map(start);
+  const rowOffsets = rows.map((row) => {
+    const offsets: number[] = [0];
+    for (let i = 1; i < row.length; i += 1) {
+      const prev = blocks.get(row[i - 1] as string) as Block;
+      const cur = blocks.get(row[i] as string) as Block;
+      offsets.push((offsets[i - 1] as number) + (prev.width + cur.width) / 2 + BLOCK_GAP);
+    }
+    return offsets;
+  });
+  const projectRows = (): void => {
+    rows.forEach((row, level) => {
+      const offsets = rowOffsets[level] as number[];
+      const z = row.map((id, i) => (x.get(id) ?? 0) - (offsets[i] ?? 0));
+      const projected = isotonicNondecreasing(z);
+      row.forEach((id, i) => x.set(id, (projected[i] ?? 0) + (offsets[i] ?? 0)));
+    });
+  };
+  const residual = (): number => {
+    let worst = 0;
+    for (const constraint of constraints) {
+      const parent = x.get(constraint.parent) ?? 0;
+      const child = constraint.children;
+      const target =
+        child.length === 1
+          ? (x.get(child[0] as string) ?? 0)
+          : ((x.get(child[0] as string) ?? 0) + (x.get(child[1] as string) ?? 0)) / 2;
+      worst = Math.max(worst, Math.abs(parent - target));
+    }
+    return worst;
+  };
+
+  let best = new Map(x);
+  let bestResidual = residual();
+  for (let sweep = 0; sweep < 700; sweep += 1) {
+    for (const constraint of constraints) {
+      const parentId = constraint.parent;
+      const parent = x.get(parentId) ?? 0;
+      if (constraint.children.length === 1) {
+        const childId = constraint.children[0] as string;
+        const child = x.get(childId) ?? 0;
+        const r = parent - child;
+        if (r !== 0) {
+          x.set(parentId, parent - r / 2);
+          x.set(childId, child + r / 2);
+        }
+      } else {
+        const firstId = constraint.children[0] as string;
+        const lastId = constraint.children[1] as string;
+        const first = x.get(firstId) ?? 0;
+        const last = x.get(lastId) ?? 0;
+        const r = parent - (first + last) / 2;
+        if (r !== 0) {
+          const alpha = r / 1.5;
+          x.set(parentId, parent - alpha);
+          x.set(firstId, first + alpha / 2);
+          x.set(lastId, last + alpha / 2);
+        }
+      }
+    }
+    projectRows();
+    const res = residual();
+    if (res < bestResidual) {
+      bestResidual = res;
+      best = new Map(x);
+    }
+    if (res < 0.05) break;
+  }
+  return best;
+}
+
 /* ───────────────────────── connector bus lane ordering ─────────────────────── */
 
 interface LaneCandidate {
@@ -854,8 +945,11 @@ function optimizeLaneOrder(candidates: LaneCandidate[]): ConnectorSpec[] {
  * 2. Rows are ordered family-first: for each parent block (left to right), its children
  *    appear together in sibling order, with a child shared by two couples placed between
  *    the two parent groups. Blocks without parents slot in next to a co-parent.
- * 3. Horizontal positions come from a constrained least-squares pass: blocks in a row never
- *    overlap, parents settle centred over their children, and sibling blocks pack tightly.
+ * 3. Horizontal positions start from a constrained least-squares pass (blocks in a row never
+ *    overlap, tight families stay close), then parent-centred child groups are enforced: each
+ *    parent block sits exactly over the midpoint of its local children blocks (or exactly over
+ *    an only child), with empty space allowed between families. Only complex cross-family
+ *    connections (a shared child placed with the other parent family) keep a long link.
  * 4. Near children (next generation) connect through clean horizontal buses in the gap below
  *    their parents, with one stem per union. Only links that span more than one generation use
  *    the orthogonal A* router. Crossing lines get a bridge arc wherever a horizontal bus or
@@ -1121,6 +1215,64 @@ export function buildLayout(project: Topology): FamilyLayout {
         blockCenterRaw = solveBlockCenters(blocks, rows, [...edgeMap.values()]);
       }
     }
+  }
+  // ── Parent-centred local child groups
+  // Every block owns the children blocks emitted in its row run (primary parent); other parents
+  // of a shared child keep a long "complex" link instead of fighting for the same position.
+  // Enforce each parent centred over the outer blocks of its local children list, or exactly on
+  // its only local child, while preserving row order and allowing empty gaps between families.
+  // The constraints are projected to feasibility together with the row order, so centering does
+  // not compress sibling groups or pull parents toward distant outliers.
+  {
+    const rowIndexByLevel = rows.map((row) => new Map(row.map((id, i) => [id, i])));
+    const primaryOwner = new Map<string, string>();
+    for (let level = 1; level <= maxLevel; level += 1) {
+      const prevIndex = rowIndexByLevel[level - 1];
+      for (const id of rows[level] as string[]) {
+        const block = blocks.get(id);
+        if (!block) continue;
+        let bestParent: string | null = null;
+        let bestIndex = Infinity;
+        for (const parentId of block.parentBlocks) {
+          const index = prevIndex?.get(parentId);
+          if (index !== undefined && index < bestIndex) {
+            bestIndex = index;
+            bestParent = parentId;
+          }
+        }
+        if (bestParent) primaryOwner.set(id, bestParent);
+      }
+    }
+    const constraints: LocalCenterConstraint[] = [];
+    for (const block of blocks.values()) {
+      const childLevel = block.level + 1;
+      const levelIndex = rowIndexByLevel[childLevel];
+      if (!levelIndex) continue;
+      const localChildren = new Set<string>();
+      for (const unionId of block.unions) {
+        const union = unionById.get(unionId);
+        if (!union) continue;
+        for (const child of union.children) {
+          const childBlockId = groupOf.get(child);
+          if (!childBlockId || childBlockId === block.id) continue;
+          const childBlock = blocks.get(childBlockId);
+          if (!childBlock || childBlock.level !== childLevel) continue;
+          if (primaryOwner.get(childBlockId) !== block.id) continue;
+          localChildren.add(childBlockId);
+        }
+      }
+      if (localChildren.size === 0) continue;
+      const ordered = [...localChildren].sort(
+        (a, b) => (levelIndex.get(a) ?? 0) - (levelIndex.get(b) ?? 0),
+      );
+      const first = ordered[0] as string;
+      const last = ordered[ordered.length - 1] as string;
+      constraints.push({
+        parent: block.id,
+        children: first === last ? [first] : [first, last],
+      });
+    }
+    blockCenterRaw = enforceLocalCentering(blocks, rows, blockCenterRaw, constraints);
   }
   // Normalise horizontal coordinates into page coordinates.
   let minLeft = Infinity;

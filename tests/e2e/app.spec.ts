@@ -430,9 +430,13 @@ test('selects a relationship link, highlights its whole path, and clears it agai
   });
   expect(visiblePersonId).not.toBeNull();
   await page.locator(`.rl-node[data-person-id="${visiblePersonId}"]`).click();
-  await expect(page.locator('.rl-union--selected')).toHaveCount(0);
+  // Selecting the person lights up every link they belong to (parents, partner, children) and
+  // clears the single-link chip.
+  await expect(page.locator('.rl-union--selected').first()).toHaveClass(/rl-union--selected/);
+  expect(await page.locator('.rl-union--selected').count()).toBeGreaterThan(0);
   await expect(chip).toHaveCount(0);
   await expect(page.locator('.inspector')).toBeVisible();
+  await expect(page.locator(`.rl-node--selected[data-person-id="${visiblePersonId}"]`)).toHaveCount(1);
 });
 
 test('exports a print-ready PNG, a one-page PDF poster and an SVG vector file', async ({ page, request }, testInfo) => {

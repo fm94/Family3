@@ -491,6 +491,107 @@ describe('readable generation-row layout', () => {
     expect(layout.unions.find((u) => u.partners.includes(parentA.personId))?.marriage).not.toBeNull();
   });
 
+  it('centers an only child exactly and centers unequal sibling blocks on their outer midpoint', () => {
+    const blockCenterOf = (block: LayoutPerson[]): number =>
+      (block[0].x + block[block.length - 1].x + CARD_W) / 2;
+
+    // Only child (who has a spouse) must sit exactly under the parent couple, even though the
+    // parent block itself has a single grandparent above it.
+    let project = createEmptyProject('Only child centered');
+    const grand = addStandalonePerson(project, { givenName: 'Grand', gender: 'female' });
+    project = grand.project;
+    const parent = addChild(project, grand.personId, null, { givenName: 'Parent', gender: 'male' });
+    project = parent.project;
+    const spouse = addPartner(project, parent.personId, { givenName: 'ParentSpouse', gender: 'female' });
+    project = spouse.project;
+    const only = addChild(project, parent.personId, spouse.personId, { givenName: 'Only', gender: 'male' });
+    project = only.project;
+    const onlySpouse = addPartner(project, only.personId, { givenName: 'OnlySpouse', gender: 'female' });
+    project = onlySpouse.project;
+    expectValid(project);
+    const layout = fullCheck(project);
+    const parentCard = layout.people.get(parent.personId) as LayoutPerson;
+    const spouseCard = layout.people.get(spouse.personId) as LayoutPerson;
+    const parentCenter = (parentCard.centerX + spouseCard.centerX) / 2;
+    const onlyBlock = rowBlocks(layout, 2).find((block) => block.some((card) => card.id === only.personId));
+    expect(onlyBlock).toBeDefined();
+    expect(Math.abs(parentCenter - blockCenterOf(onlyBlock as LayoutPerson[]))).toBeLessThan(0.5);
+
+    // Unequal sibling block widths (single child + married child) still center on the midpoint of
+    // the outer block centres, not on a mean shifted by block size.
+    let wide = createEmptyProject('Unequal siblings centered');
+    const pa = addStandalonePerson(wide, { givenName: 'PA', gender: 'male' });
+    wide = pa.project;
+    const pb = addPartner(wide, pa.personId, { givenName: 'PB', gender: 'female' });
+    wide = pb.project;
+    const kids = addChildren(wide, pa.personId, pb.personId, [
+      { givenName: 'SingleKid', gender: 'female' },
+      { givenName: 'MarriedKid', gender: 'male' },
+    ]);
+    wide = kids.project;
+    const marriedSpouse = addPartner(wide, kids.personIds[1] as string, { givenName: 'MarriedSpouse', gender: 'female' });
+    wide = marriedSpouse.project;
+    expectValid(wide);
+    const wideLayout = fullCheck(wide);
+    const paCard = wideLayout.people.get(pa.personId) as LayoutPerson;
+    const pbCard = wideLayout.people.get(pb.personId) as LayoutPerson;
+    const parentMid = (paCard.centerX + pbCard.centerX) / 2;
+    const blocks = rowBlocks(wideLayout, 1);
+    expect(blocks).toHaveLength(2);
+    const outerMidpoint = ((blockCenterOf(blocks[0] as LayoutPerson[]) + blockCenterOf(blocks[1] as LayoutPerson[])) / 2);
+    expect(Math.abs(parentMid - outerMidpoint)).toBeLessThan(0.5);
+  });
+
+  it('centers local children while a complex shared child may remain far', () => {
+    let project = createEmptyProject('Complex shared child');
+    // Other root family is created first, so the row run owns the couple formed by its child and
+    // KidB. ParentA/ParentB therefore keep their two local children centered and let the link to
+    // KidB cross the gap (a complex cross-family connection).
+    const otherA = addStandalonePerson(project, { givenName: 'OtherA', gender: 'male' });
+    project = otherA.project;
+    const otherB = addPartner(project, otherA.personId, { givenName: 'OtherB', gender: 'female' });
+    project = otherB.project;
+    const shared = addChild(project, otherA.personId, otherB.personId, { givenName: 'Shared', gender: 'female' });
+    project = shared.project;
+
+    const pa = addStandalonePerson(project, { givenName: 'ParentA', gender: 'male' });
+    project = pa.project;
+    const pb = addPartner(project, pa.personId, { givenName: 'ParentB', gender: 'female' });
+    project = pb.project;
+    const kids = addChildren(project, pa.personId, pb.personId, [
+      { givenName: 'KidA', gender: 'female' },
+      { givenName: 'KidB', gender: 'male' },
+      { givenName: 'KidC', gender: 'female' },
+    ]);
+    project = kids.project;
+    project = linkPartner(project, shared.personId, kids.personIds[1] as string).project;
+    for (const kidId of [kids.personIds[0] as string, kids.personIds[2] as string]) {
+      const spouse = addPartner(project, kidId, {
+        givenName: `Spouse-${project.people.length}`,
+        gender: project.people.find((person) => person.id === kidId)?.gender === 'female' ? 'male' : 'female',
+      });
+      project = spouse.project;
+    }
+    expectValid(project);
+    const layout = fullCheck(project);
+
+    const parentA = layout.people.get(pa.personId) as LayoutPerson;
+    const parentB = layout.people.get(pb.personId) as LayoutPerson;
+    const parentCenter = (parentA.centerX + parentB.centerX) / 2;
+    const row = rowBlocks(layout, 1);
+    const blockOf = (personId: string): LayoutPerson[] =>
+      row.find((block) => block.some((card) => card.id === personId)) as LayoutPerson[];
+    const blockCenterOf = (block: LayoutPerson[]): number =>
+      (block[0].x + block[block.length - 1].x + CARD_W) / 2;
+    const kidABlock = blockOf(kids.personIds[0] as string);
+    const kidBBlock = blockOf(kids.personIds[1] as string);
+    const kidCBlock = blockOf(kids.personIds[2] as string);
+    const localMidpoint = (blockCenterOf(kidABlock) + blockCenterOf(kidCBlock)) / 2;
+    expect(Math.abs(parentCenter - localMidpoint)).toBeLessThan(0.5);
+    // KidB's shared couple block belongs to the other family's run and stays visibly apart.
+    expect(Math.abs(blockCenterOf(kidBBlock) - parentCenter)).toBeGreaterThan(600);
+  });
+
   it('places a shared child between the two parent couples that it joins', () => {
     let project = createEmptyProject('Two roots');
     const r1 = addStandalonePerson(project, { givenName: 'Root One', gender: 'male' });

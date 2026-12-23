@@ -141,14 +141,14 @@ function treeDefs(prefix: string, people: Person[]): string {
 
 /* ───────────────────────────── connectors ──────────────────────────────────── */
 
-function renderUnion(union: LayoutUnion, interactive: boolean, selectedUnionId: string | null): string {
+function renderUnion(union: LayoutUnion, interactive: boolean, selected: boolean): string {
   if (!union.connectorPath) return '';
-  const selected = interactive && selectedUnionId === union.id;
+  const highlighted = interactive && selected;
   const hit = interactive
     ? `<path class="rl-union-hit" data-union-id="${escapeXml(union.id)}" d="${union.connectorPath}"/>`
     : '';
-  const halo = selected ? `<path class="rl-union-halo" d="${union.connectorPath}"/>` : '';
-  const className = `rl-union${selected ? ' rl-union--selected' : ''}`;
+  const halo = highlighted ? `<path class="rl-union-halo" d="${union.connectorPath}"/>` : '';
+  const className = `rl-union${highlighted ? ' rl-union--selected' : ''}`;
   return `${hit}${halo}<path class="${className}" data-union-id="${escapeXml(union.id)}" d="${union.connectorPath}"/>`;
 }
 
@@ -229,6 +229,7 @@ function renderCard(person: Person, layoutPerson: LayoutPerson, options: CardOpt
 export interface TreeRenderOptions {
   /** Adds the little ••• quick-action button to cards and clickable connector hit areas (app only). */
   interactive?: boolean;
+  /** Selected card ring; also highlights every connector this person belongs to. */
   selectedId?: string | null;
   /** Highlights one connector and rings the cards at both ends of that relationship. */
   selectedUnionId?: string | null;
@@ -251,13 +252,25 @@ function renderTreeParts(project: FamilyProject, layout: FamilyLayout, options: 
   const selectedUnion = interactive && options.selectedUnionId
     ? layout.unions.find((union) => union.id === options.selectedUnionId)
     : undefined;
-  const selectedUnionId = interactive ? (selectedUnion?.id ?? null) : null;
+  const highlightedUnionIds = new Set<string>();
   const linkEndpoints = new Set<string>();
   if (selectedUnion) {
+    highlightedUnionIds.add(selectedUnion.id);
     for (const id of selectedUnion.partners) linkEndpoints.add(id);
     for (const id of selectedUnion.children) linkEndpoints.add(id);
+  } else if (interactive && options.selectedId) {
+    // A selected person lights up every connection they take part in: the unions where they are
+    // a child (their parents) and where they are a partner (their spouse / their children).
+    const personId = options.selectedId;
+    for (const union of layout.unions) {
+      if (union.partners.includes(personId) || union.children.includes(personId)) {
+        highlightedUnionIds.add(union.id);
+      }
+    }
   }
-  const connectors = layout.unions.map((union) => renderUnion(union, interactive, selectedUnionId)).join('');
+  const connectors = layout.unions
+    .map((union) => renderUnion(union, interactive, highlightedUnionIds.has(union.id)))
+    .join('');
   const cards = [...layout.people.values()]
     .map((lp) => {
       const person = byId.get(lp.id);
