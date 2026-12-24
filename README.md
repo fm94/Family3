@@ -2,6 +2,18 @@
 
 A self-hosted family-tree web app with automatic layout, project saving, PNG/PDF/SVG export and printed ancestor fan charts.
 
+![Rootline editor](docs/screenshots/editor.png)
+
+## Screenshots
+
+![Family tree poster export](docs/screenshots/poster.png)
+
+| Project library | Export dialog |
+| --- | --- |
+| ![Project library](docs/screenshots/library.png) | ![Export dialog](docs/screenshots/export.png) |
+
+<img src="docs/screenshots/mobile.png" width="280" alt="Mobile view" />
+
 ## Requirements
 
 - Node.js 20 or newer
