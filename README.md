@@ -8,6 +8,10 @@ A self-hosted family-tree web app with automatic layout, project saving, PNG/PDF
 
 ![Family tree poster export](docs/screenshots/poster.png)
 
+| Ancestor fan chart | Life timeline |
+| --- | --- |
+| ![Ancestor fan chart](docs/screenshots/fan.png) | ![Life timeline](docs/screenshots/timeline.png) |
+
 | Project library | Export dialog |
 | --- | --- |
 | ![Project library](docs/screenshots/library.png) | ![Export dialog](docs/screenshots/export.png) |
