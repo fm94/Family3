@@ -18,7 +18,7 @@ import {
   type LayoutMode,
 } from '../shared/layout';
 import { renderTreeSvg } from '../shared/render';
-import { familyNames, filterByFamilyName } from '../shared/filter';
+import { familyFilterOptions, filterByFamilyNames } from '../shared/filter';
 import {
   collapsedKeysHiding,
   expandFamilies,
@@ -294,8 +294,20 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
 
   const [layoutMode, setLayoutMode] = useState<LayoutMode>(readStoredLayoutMode);
   const activeLayoutMode = LAYOUT_MODES.find((option) => option.id === layoutMode) ?? LAYOUT_MODES[0];
-  const [familyFilter, setFamilyFilter] = useState<string>('');
-  const familyNameOptions = useMemo(() => familyNames(project), [project]);
+  const [disabledFamilies, setDisabledFamilies] = useState<Set<string>>(() => new Set());
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterBoxRef = useRef<HTMLDivElement>(null);
+  const familyOptions = useMemo(() => familyFilterOptions(project), [project]);
+  const activeDisabledKeys = useMemo(() => {
+    const present = new Set(familyOptions.map((option) => option.key));
+    return new Set([...disabledFamilies].filter((key) => present.has(key)));
+  }, [disabledFamilies, familyOptions]);
+  const filterSignature = useMemo(
+    () => [...activeDisabledKeys].sort().map((key) => `k:${key}`).join('|'),
+    [activeDisabledKeys],
+  );
+  const hasFamilyFilter = activeDisabledKeys.size > 0;
+  const enabledFamilyCount = familyOptions.length - activeDisabledKeys.size;
 
   /* Layout only depends on family topology and the chosen arrangement mode, so typing names
      never re-runs it. Folded families are cut out of the project the diagram is built from, so
@@ -304,19 +316,22 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
      removed with their unions, and folding is bypassed so every matching member is shown. */
   const foldedSignature = (project.collapsedFamilies ?? []).join('|');
   const unfoldedProject = useMemo(() => visibleProject(project), [project, foldedSignature]);
-  const viewProject = useMemo(
-    () => (familyFilter ? filterByFamilyName(project, familyFilter) : unfoldedProject),
-    [project, unfoldedProject, familyFilter],
-  );
+  const viewProject = useMemo(() => {
+    if (!hasFamilyFilter) return unfoldedProject;
+    const enabled = new Set(
+      familyOptions.filter((option) => !activeDisabledKeys.has(option.key)).map((option) => option.key),
+    );
+    return filterByFamilyNames(project, enabled);
+  }, [project, unfoldedProject, hasFamilyFilter, familyOptions, activeDisabledKeys]);
   const viewTopologyKey = layoutTopologyKey(viewProject);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const layout: FamilyLayout = useMemo(
     () => buildLayout(viewProject, layoutMode),
-    [viewTopologyKey, foldedSignature, layoutMode, familyFilter],
+    [viewTopologyKey, foldedSignature, layoutMode, filterSignature],
   );
   const toggles = useMemo(
-    () => (familyFilter ? [] : familyToggles(project, layout)),
-    [project, layout, foldedSignature, familyFilter],
+    () => (hasFamilyFilter ? [] : familyToggles(project, layout)),
+    [project, layout, foldedSignature, hasFamilyFilter],
   );
   const hiddenCount = project.people.length - unfoldedProject.people.length;
   const svg = useMemo(
@@ -327,7 +342,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
             interactive: true,
             selectedId,
             selectedUnionId,
-            familyToggles: familyFilter ? [] : toggles,
+            familyToggles: hasFamilyFilter ? [] : toggles,
           }),
     [viewProject, layout, selectedId, selectedUnionId, toggles],
   );
@@ -398,11 +413,11 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
     return () => window.clearTimeout(timer);
   }, [layoutMode, isDesktop]);
 
-  /* Clear stale selections and fit the filtered structure after changing the family-name view. */
-  const lastFamilyFilterRef = useRef(familyFilter);
+  /* Clear stale selections and fit the filtered structure after toggling family names. */
+  const lastFamilyFilterRef = useRef(filterSignature);
   useEffect(() => {
-    if (lastFamilyFilterRef.current === familyFilter) return;
-    lastFamilyFilterRef.current = familyFilter;
+    if (lastFamilyFilterRef.current === filterSignature) return;
+    lastFamilyFilterRef.current = filterSignature;
     setMenu(null);
     setSelectedId(null);
     setSelectedUnionId(null);
@@ -411,17 +426,41 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
       treeRef.current?.fit({ rightInset: 0, animate: true, minZoom: 0 });
     }, 55);
     return () => window.clearTimeout(timer);
-  }, [familyFilter]);
+  }, [filterSignature]);
 
-  /* Keep the active family filter valid if that family name disappears after a rename. */
+  /* Drop disabled names that no longer exist; never leave the view with zero families enabled. */
   useEffect(() => {
-    if (familyFilter && !familyNameOptions.includes(familyFilter)) {
-      const match = familyNameOptions.find(
-        (name) => name.toLocaleLowerCase() === familyFilter.toLocaleLowerCase(),
-      );
-      setFamilyFilter(match ?? '');
-    }
-  }, [familyFilter, familyNameOptions]);
+    setDisabledFamilies((previous) => {
+      if (previous.size === 0) return previous;
+      const present = new Set(familyOptions.map((option) => option.key));
+      const next = new Set([...previous].filter((key) => present.has(key)));
+      if (next.size === previous.size) return previous;
+      if (familyOptions.length > 0 && next.size >= familyOptions.length) return new Set();
+      return next;
+    });
+  }, [familyOptions]);
+
+  /* Close the family-name checklist when clicking outside it or pressing Escape. */
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      if (filterBoxRef.current && !filterBoxRef.current.contains(event.target as Node)) {
+        setFilterOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        setFilterOpen(false);
+        event.stopPropagation();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [filterOpen]);
 
   /* Folding or unfolding a branch regenerates the tree — bring the new arrangement into view. */
   const lastFoldedSignatureRef = useRef(foldedSignature);
@@ -451,6 +490,25 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
     } catch {
       // Storage is optional; the mode still applies for this session.
     }
+  };
+
+  const setFamilyEnabled = (key: string, enabled: boolean): void => {
+    setDisabledFamilies((previous) => {
+      const present = familyOptions.map((option) => option.key);
+      const next = new Set([...previous].filter((item) => present.includes(item)));
+      if (enabled) {
+        next.delete(key);
+        return next;
+      }
+      const anotherEnabled = present.some((item) => item !== key && !next.has(item));
+      if (!anotherEnabled) return previous;
+      next.add(key);
+      return next;
+    });
+  };
+
+  const showAllFamilies = (): void => {
+    setDisabledFamilies(new Set());
   };
 
   /* Resolve a blocked navigation: save first, then continue (or stay and show the error). */
@@ -1015,7 +1073,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
 
         <div className="topbar-right">
           <div className="topbar-search">
-            <SearchBox project={familyFilter ? viewProject : project} onPick={handleSearchPick} />
+            <SearchBox project={hasFamilyFilter ? viewProject : project} onPick={handleSearchPick} />
           </div>
           <button
             type="button"
@@ -1072,7 +1130,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
       <div className="editor-body">
         <TreeCanvas
           ref={treeRef}
-          project={familyFilter ? viewProject : project}
+          project={hasFamilyFilter ? viewProject : project}
           layout={layout}
           svg={svg}
           selectedId={selectedId}
@@ -1132,28 +1190,75 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
                 </select>
                 <Icon name="chevronDown" size={14} />
               </label>
-              <label
-                className={`layout-mode-picker family-filter-picker ${familyFilter ? 'is-active' : ''}`}
-                title={t('editor.familyFilterHint')}
-              >
-                <span className="layout-mode-label">{t('editor.familyFilter')}</span>
-                <select
-                  className="family-filter-select"
+              <div className="family-filter" ref={filterBoxRef}>
+                <button
+                  type="button"
+                  className={`layout-mode-picker family-filter-toggle ${hasFamilyFilter ? 'is-active' : ''}`}
+                  title={t('editor.familyFilterHint')}
+                  aria-expanded={filterOpen}
+                  aria-controls="family-filter-panel"
                   aria-label={t('editor.familyFilterAria')}
-                  data-testid="family-filter-select"
-                  value={familyFilter}
-                  onChange={(event) => setFamilyFilter(event.target.value)}
+                  data-testid="family-filter-button"
+                  onClick={() => setFilterOpen((open) => !open)}
                 >
-                  <option value="">{t('editor.allFamilyNames')}</option>
-                  {familyNameOptions.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-                <Icon name="chevronDown" size={14} />
-              </label>
-              {hiddenCount > 0 && !familyFilter && (
+                  <span className="layout-mode-label">{t('editor.familyFilter')}</span>
+                  <span className="family-filter-value">
+                    {hasFamilyFilter
+                      ? t('editor.familyFilterCount', {
+                          enabled: enabledFamilyCount,
+                          total: familyOptions.length,
+                        })
+                      : t('editor.familyFilterAll')}
+                  </span>
+                  <Icon name="chevronDown" size={14} />
+                </button>
+                {filterOpen && (
+                  <div
+                    className="family-filter-panel"
+                    id="family-filter-panel"
+                    role="group"
+                    aria-label={t('editor.familyFilterAria')}
+                  >
+                    <div className="family-filter-head">
+                      <strong>{t('editor.familyFilter')}</strong>
+                      <button
+                        type="button"
+                        className="family-filter-reset"
+                        onClick={showAllFamilies}
+                        disabled={!hasFamilyFilter}
+                        data-testid="family-filter-all"
+                      >
+                        {t('editor.familyFilterAll')}
+                      </button>
+                    </div>
+                    <div className="family-filter-list">
+                      {familyOptions.map((option) => {
+                        const checked = !activeDisabledKeys.has(option.key);
+                        const isLastEnabled = checked && enabledFamilyCount <= 1;
+                        return (
+                          <label
+                            key={option.key === '' ? '__no_family_name__' : option.key}
+                            className={`family-filter-option ${checked ? 'is-checked' : ''}`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={isLastEnabled}
+                              onChange={(event) => setFamilyEnabled(option.key, event.target.checked)}
+                            />
+                            <span className="family-filter-option-name">
+                              {option.label || t('editor.noFamilyName')}
+                            </span>
+                            <span className="family-filter-option-count">{option.count}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <p className="family-filter-note">{t('editor.familyFilterHint')}</p>
+                  </div>
+                )}
+              </div>
+              {hiddenCount > 0 && !hasFamilyFilter && (
                 <button
                   type="button"
                   className="canvas-show-all"
@@ -1331,7 +1436,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
               aria-label={t('editor.findSomeone')}
             >
               <SearchBox
-                project={familyFilter ? viewProject : project}
+                project={hasFamilyFilter ? viewProject : project}
                 autoFocus
                 onPick={handleSearchPick}
                 onClose={() => setSearchOpen(false)}

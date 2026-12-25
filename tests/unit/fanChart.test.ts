@@ -341,30 +341,40 @@ describe('ancestor fan chart labels on thin outer wedges', () => {
     expect(rendered.svg).toContain('Giuseppe Marchetti');
     expect(rendered.svg).not.toMatch(/NaN|undefined|Infinity/);
 
-    const labelY = (key: string): number => {
+    const labelPos = (key: string): { x: number; y: number; side: string } => {
       const start = rendered.svg.indexOf(`data-fan-label="${key}"`);
       expect(start).toBeGreaterThanOrEqual(0);
-      const match = /<text x="([\d.-]+)" y="([\d.-]+)"/.exec(rendered.svg.slice(start, start + 700));
-      expect(match).not.toBeNull();
-      return Number((match as RegExpExecArray)[2]);
+      const tag = rendered.svg.slice(start, start + 240);
+      const mx = /data-fan-mid-x="([\d.-]+)"/.exec(tag);
+      const my = /data-fan-mid-y="([\d.-]+)"/.exec(tag);
+      const side = /data-fan-side="([a-z]+)"/.exec(tag);
+      expect(mx).not.toBeNull();
+      expect(my).not.toBeNull();
+      expect(side).not.toBeNull();
+      expect(tag).toContain('data-fan-curve="1"');
+      return { x: Number((mx as RegExpExecArray)[1]), y: Number((my as RegExpExecArray)[1]), side: (side as RegExpExecArray)[1] as string };
     };
     const cy = 1120;
     // Generation 1: slot 0 is Dad (lower half), slot 1 is Mom (upper half).
-    expect(labelY('1-0')).toBeGreaterThan(cy);
-    expect(labelY('1-1')).toBeLessThan(cy);
+    expect(labelPos('1-0').y).toBeGreaterThan(cy);
+    expect(labelPos('1-0').side).toBe('paternal');
+    expect(labelPos('1-1').y).toBeLessThan(cy);
+    expect(labelPos('1-1').side).toBe('maternal');
     // Generation 2: slots 0/1 are Dad's parents (lower), slots 2/3 are Mom's parents (upper).
-    expect(labelY('2-0')).toBeGreaterThan(cy);
-    expect(labelY('2-1')).toBeGreaterThan(cy);
-    expect(labelY('2-2')).toBeLessThan(cy);
-    expect(labelY('2-3')).toBeLessThan(cy);
+    expect(labelPos('2-0').y).toBeGreaterThan(cy);
+    expect(labelPos('2-1').y).toBeGreaterThan(cy);
+    expect(labelPos('2-2').y).toBeLessThan(cy);
+    expect(labelPos('2-3').y).toBeLessThan(cy);
     // Left-to-right order within each half: the father's father is to the left of the father's mother.
-    const textX = (key: string): number => {
-      const start = rendered.svg.indexOf(`data-fan-label="${key}"`);
-      const match = /<text x="([\d.-]+)" y="([\d.-]+)"/.exec(rendered.svg.slice(start, start + 700));
-      return Number((match as RegExpExecArray)[1]);
-    };
-    expect(textX('2-0')).toBeLessThan(textX('2-1'));
-    expect(textX('2-2')).toBeLessThan(textX('2-3'));
+    expect(labelPos('2-0').x).toBeLessThan(labelPos('2-1').x);
+    expect(labelPos('2-2').x).toBeLessThan(labelPos('2-3').x);
+    // Every visible label is curved along the ring, not set horizontally.
+    expect(rendered.svg.match(/data-fan-curve="1"/g)?.length ?? 0).toBe(6);
+    expect(rendered.svg).toContain('full-fan-arc-1-0-0');
+    expect(rendered.svg).toContain('<textPath href="#full-fan-arc-1-0-0" startOffset="50%">Petr Novák</textPath>');
+    expect(rendered.svg).toContain('<textPath href="#full-fan-arc-2-2-0" startOffset="50%">Giuseppe Marchetti</textPath>');
+    // The curved text paths are real arcs on concentric rings in each half.
+    expect((rendered.svg.match(/<path id="full-fan-arc-[^"]+" d="M [\d.-]+ [\d.-]+ A [\d.-]+ [\d.-]+ 0 0 [01] /g) ?? []).length).toBeGreaterThanOrEqual(6);
 
     // Half the canvas is used by each side, and the other side continues referencing the same slots.
     const partial = buildAncestorFan(demo, 'demo_matteo');

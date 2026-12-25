@@ -1065,6 +1065,61 @@ describe('layout stability and edge cases', () => {
     }
   });
 
+  it('flows generations downward recursively in grid mode, with each family grouped under its parents', () => {
+    let project = createEmptyProject('Grid generations');
+    const grandpa = addStandalonePerson(project, { givenName: 'GridGrandpa', gender: 'male' });
+    project = grandpa.project;
+    const grandma = addPartner(project, grandpa.personId, { givenName: 'GridGrandma', gender: 'female' });
+    project = grandma.project;
+    const parents = addChildren(project, grandpa.personId, grandma.personId, [
+      { givenName: 'GridSon', gender: 'male' },
+      { givenName: 'GridDaughter', gender: 'female' },
+    ]);
+    project = parents.project;
+    const [sonId, daughterId] = parents.personIds as [string, string];
+    const sonWife = addPartner(project, sonId, { givenName: 'GridWife', gender: 'female' });
+    project = sonWife.project;
+    const daughterHusband = addPartner(project, daughterId, { givenName: 'GridHusband', gender: 'male' });
+    project = daughterHusband.project;
+    const sonKids = addChildren(project, sonId, sonWife.personId, [
+      { givenName: 'GridSonKid1', gender: 'male' },
+      { givenName: 'GridSonKid2', gender: 'female' },
+    ]);
+    project = sonKids.project;
+    const daughterKids = addChildren(project, daughterId, daughterHusband.personId, [
+      { givenName: 'GridDaughterKid1', gender: 'female' },
+      { givenName: 'GridDaughterKid2', gender: 'male' },
+    ]);
+    project = daughterKids.project;
+
+    const grid = freeformCheck(project, 'grid');
+    const rows = buildLayout(project, 'generations');
+    const y = (id: string): number => (grid.people.get(id) as LayoutPerson).centerY;
+    const x = (id: string): number => (grid.people.get(id) as LayoutPerson).centerX;
+    // Grandparents are above their children, who are above their own children.
+    expect(y(grandpa.personId)).toBeLessThan(y(sonId));
+    expect(y(grandpa.personId)).toBeLessThan(y(daughterId));
+    expect(y(sonId)).toBeLessThan(y(sonKids.personIds[0] as string));
+    expect(y(sonId)).toBeLessThan(y(sonKids.personIds[1] as string));
+    expect(y(daughterId)).toBeLessThan(y(daughterKids.personIds[0] as string));
+    // Both children sit on the same generation row; their kids sit one level below.
+    expect(Math.abs(y(sonId) - y(daughterId))).toBeLessThan(0.5);
+    expect(Math.abs(y(sonKids.personIds[0] as string) - y(daughterKids.personIds[0] as string))).toBeLessThan(0.5);
+    // Siblings are grouped beneath their own parent pair, not scattered across the row.
+    const sonMid = (x(sonId) + x(sonWife.personId)) / 2;
+    const sonKidsMid =
+      (x(sonKids.personIds[0] as string) + x(sonKids.personIds[1] as string)) / 2;
+    expect(Math.abs(sonKidsMid - sonMid)).toBeLessThan(1);
+    const daughterMid = (x(daughterId) + x(daughterHusband.personId)) / 2;
+    const daughterKidsMid =
+      (x(daughterKids.personIds[0] as string) + x(daughterKids.personIds[1] as string)) / 2;
+    expect(Math.abs(daughterKidsMid - daughterMid)).toBeLessThan(1);
+    // The two family subtrees are separated side by side and stack across three generation bands.
+    expect(Math.abs(x(sonId) - x(daughterId))).toBeGreaterThan(400);
+    expect(grid.height).toBeGreaterThan(rows.height * 0.9);
+    expect(grid.height).toBeGreaterThan(300);
+  });
+
   it('groups parents and children into wrapped family clusters in compact mode', () => {
     let project = createEmptyProject('Compact family');
     const parentA = addStandalonePerson(project, { givenName: 'ParentA', gender: 'male' });

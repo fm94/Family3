@@ -64,7 +64,7 @@ export const LAYOUT_MODES: readonly LayoutModeOption[] = [
     id: 'grid',
     label: 'Family grid',
     description:
-      'No generation rows: each couple’s children are packed into a neat square grid beneath them, so large families stay compact and close to their parents.',
+      'Recursive family-tree layout: parents sit above a near-square grid of their children, generations keep flowing downward, and each child continues its own family tree below.',
   },
   {
     id: 'center',
@@ -1762,9 +1762,10 @@ const COMPACT_ROW_GAP = 104;
 const COMPACT_TARGET_ROW_WIDTH = 1200;
 const COMPACT_TILE_GAP_X = 112;
 const COMPACT_TILE_GAP_Y = 104;
-const GRID_CHILD_GAP = 64;
-const GRID_PARENT_CHILD_GAP = 132;
-const GRID_ROW_GAP = 104;
+const GRID_H_GAP = 72;
+const GRID_V_GAP = 126;
+const GRID_ROW_GAP = 108;
+const GRID_ROOT_GAP = 190;
 const CENTER_BLOCK_GAP_X = 78;
 const CENTER_BLOCK_GAP_Y = 58;
 
@@ -1853,68 +1854,13 @@ function buildCompactTile(anchorId: string, leafChildIds: string[], ctx: Freefor
 }
 
 /**
- * Family-grid tile: the same parent-over-children family cluster as compact mode, but the
- * children are arranged in a near-square grid (columns = ceil(sqrt(n)), rows = ceil(n / columns))
- * so a couple with many children stays broad and short instead of stretching horizontally.
- */
-function buildGridTile(anchorId: string, leafChildIds: string[], ctx: FreeformContext): CompactTile {
-  const byOrder = (a: string, b: string): number => {
-    const ba = ctx.blocks.get(a) as Block;
-    const bb = ctx.blocks.get(b) as Block;
-    return ba.minOrder - bb.minOrder || a.localeCompare(b);
-  };
-  const parent = ctx.blocks.get(anchorId) as Block;
-  const children = [...leafChildIds].sort(byOrder);
-  const columns = children.length === 0 ? 0 : Math.ceil(Math.sqrt(children.length));
-  const rowCount = columns === 0 ? 0 : Math.ceil(children.length / columns);
-  const cellWidth = children.reduce(
-    (widest, id) => Math.max(widest, (ctx.blocks.get(id) as Block).width),
-    0,
-  );
-  const gridWidth =
-    columns > 0 ? columns * cellWidth + (columns - 1) * GRID_CHILD_GAP : 0;
-  const width = Math.max(parent.width, gridWidth);
-  const raw = new Map<string, Point>();
-  raw.set(anchorId, { x: 0, y: CARD_H / 2 });
-  let rowTop = CARD_H + GRID_PARENT_CHILD_GAP;
-  for (let row = 0; row < rowCount; row += 1) {
-    const ids = children.slice(row * columns, (row + 1) * columns);
-    const rowWidth =
-      ids.length * cellWidth + Math.max(0, ids.length - 1) * GRID_CHILD_GAP;
-    let cursor = -rowWidth / 2;
-    for (const id of ids) {
-      const block = ctx.blocks.get(id) as Block;
-      raw.set(id, { x: cursor + cellWidth / 2, y: rowTop + CARD_H / 2 });
-      cursor += cellWidth + GRID_CHILD_GAP;
-      void block;
-    }
-    rowTop += CARD_H + GRID_ROW_GAP;
-  }
-  const height = rowCount > 0 ? rowTop - GRID_ROW_GAP : CARD_H;
-  const local = new Map<string, Point>();
-  for (const [id, point] of raw) local.set(id, { x: point.x, y: point.y - height / 2 });
-  return {
-    id: `tile:${anchorId}`,
-    anchor: anchorId,
-    blocks: [anchorId, ...children],
-    width,
-    height,
-    local,
-  };
-}
-
-/**
  * Compact mode: each block that has children anchors a compact family tile containing itself
  * plus its childless child blocks wrapped in centred rows underneath. Adult children that have
  * children of their own anchor their own tile; links between tiles are the family connections.
  * Tiles are packed by a deterministic graph walk + nearest-free spiral search, so connected
  * families settle next to each other with empty connector channels around them.
  */
-function placeCompactBlocks(
-  ctx: FreeformContext,
-  childMap: Map<string, string[]>,
-  tileStyle: 'compact' | 'grid' = 'compact',
-): Map<string, Point> {
+function placeCompactBlocks(ctx: FreeformContext, childMap: Map<string, string[]>): Map<string, Point> {
   const sortedBlocks = [...ctx.blocks.values()].sort(
     (a, b) => a.minOrder - b.minOrder || a.id.localeCompare(b.id),
   );
@@ -1934,17 +1880,13 @@ function placeCompactBlocks(
   const tiles: CompactTile[] = [];
   for (const block of sortedBlocks) {
     const hasChildren = (childMap.get(block.id)?.length ?? 0) > 0;
-    const makeTile = (anchorId: string, leafChildren: string[]): CompactTile =>
-      tileStyle === 'grid'
-        ? buildGridTile(anchorId, leafChildren, ctx)
-        : buildCompactTile(anchorId, leafChildren, ctx);
     if (hasChildren) {
       const leafChildren = sortedBlocks
         .filter((candidate) => leafOwner.get(candidate.id) === block.id)
         .map((candidate) => candidate.id);
-      tiles.push(makeTile(block.id, leafChildren));
+      tiles.push(buildCompactTile(block.id, leafChildren, ctx));
     } else if (!leafOwner.has(block.id)) {
-      tiles.push(makeTile(block.id, []));
+      tiles.push(buildCompactTile(block.id, [], ctx));
     }
   }
   const tileOfBlock = new Map<string, string>();
@@ -2647,6 +2589,417 @@ function buildGenericUnions(
   });
 }
 
+interface GridSubtreeLayout {
+  width: number;
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  height: number;
+  /** Block centres relative to this subtree root block centre. */
+  placements: Map<string, Point>;
+}
+
+/**
+ * Family-grid layout: a true recursive tree with generations flowing downward. Each partner
+ * block anchors a subtree; its directly owned child blocks are laid out beneath it in a
+ * near-square grid (columns = ceil(sqrt(n)), rows = ceil(n / columns)), and every child carries
+ * its own descendants recursively below. Sibling rows are packed into uniform cells so columns
+ * line up, parent blocks sit centred over their child grid, and separate root families stand
+ * side by side like a forest. Shared children keep a complex link from their secondary parent
+ * blocks, exactly as in the other layouts.
+ */
+interface GridArrangement {
+  positions: Point[];
+  width: number;
+  left: number;
+  right: number;
+  bottom: number;
+  height: number;
+}
+
+function arrangeGridRows(
+  childLayouts: GridSubtreeLayout[],
+  columns: number,
+  uniformCells: boolean,
+  parentWidth: number,
+  horizontalGap: number,
+  verticalGap: number,
+  rowGap: number,
+): GridArrangement {
+  const cellWidth = childLayouts.reduce((widest, child) => Math.max(widest, child.width), 0);
+  const positions: Point[] = new Array(childLayouts.length);
+  const hasParent = parentWidth > 0;
+  let left = hasParent ? -parentWidth / 2 : Infinity;
+  let right = hasParent ? parentWidth / 2 : -Infinity;
+  let bottom = hasParent ? CARD_H / 2 : 0;
+  let rowTop = hasParent ? CARD_H / 2 + verticalGap : 0;
+  let index = 0;
+  for (let start = 0; start < childLayouts.length; start += columns) {
+    const row = childLayouts.slice(start, start + columns);
+    const rowWidth = uniformCells
+      ? row.length * cellWidth + (row.length - 1) * horizontalGap
+      : row.reduce((sum, child) => sum + child.width, 0) + (row.length - 1) * horizontalGap;
+    const rowHeight = row.reduce((tallest, child) => Math.max(tallest, child.height), 0);
+    const childRootCenterY = rowTop + CARD_H / 2;
+    let cursor = -rowWidth / 2;
+    for (const child of row) {
+      let rootCenterX: number;
+      if (uniformCells) {
+        const cellCenterX = cursor + cellWidth / 2;
+        rootCenterX = cellCenterX - (child.left + child.right) / 2;
+        cursor += cellWidth + horizontalGap;
+      } else {
+        rootCenterX = cursor - child.left;
+        cursor += child.width + horizontalGap;
+      }
+      positions[index] = { x: rootCenterX, y: childRootCenterY };
+      index += 1;
+      left = Math.min(left, rootCenterX + child.left);
+      right = Math.max(right, rootCenterX + child.right);
+      bottom = Math.max(bottom, childRootCenterY + child.bottom);
+    }
+    rowTop += rowHeight + rowGap;
+  }
+  return {
+    positions,
+    width: right - left,
+    left,
+    right,
+    bottom,
+    height: hasParent ? bottom + CARD_H / 2 : bottom,
+  };
+}
+
+function gridArrangementCost(arrangement: GridArrangement): number {
+  const aspect = arrangement.width / Math.max(1, arrangement.height);
+  const widePenalty = aspect > 1.6 ? 1 + (aspect - 1.6) * 2.8 : 1;
+  return arrangement.width * arrangement.height * widePenalty;
+}
+
+/**
+ * Family-grid layout: a real recursive tree with generations flowing downward. Each partner
+ * block sits above its directly owned children, which are arranged in a near-square grid:
+ * leaf children always use `ceil(sqrt(n))` columns (1 child 1×1, 2 → 2×1, 4 → 2×2, 6 → 3×2,
+ * 9 → 3×3), while children that carry their own subtrees choose the column count that keeps the
+ * whole subtree compact and tree-shaped instead of growing into a very wide strip. Every child
+ * recursively carries its own descendants below it; separate root families are packed into a
+ * compact forest grid. Shared children keep a complex link from their secondary parents, as in
+ * the other layouts.
+ */
+function placeGridBlocks(ctx: FreeformContext): Map<string, Point> {
+  const sortedBlocks = [...ctx.blocks.values()].sort(
+    (a, b) => a.minOrder - b.minOrder || a.id.localeCompare(b.id),
+  );
+  const childrenOf = new Map<string, string[]>();
+  for (const block of sortedBlocks) childrenOf.set(block.id, []);
+  const primaryParent = new Map<string, string>();
+  for (const block of sortedBlocks) {
+    const candidates = [...block.parentBlocks]
+      .filter((id) => id !== block.id && ctx.blocks.has(id))
+      .sort((a, b) => {
+        const pa = ctx.blocks.get(a) as Block;
+        const pb = ctx.blocks.get(b) as Block;
+        return pa.level - pb.level || pa.minOrder - pb.minOrder || a.localeCompare(b);
+      });
+    const parent = candidates[0];
+    if (!parent) continue;
+    primaryParent.set(block.id, parent);
+    (childrenOf.get(parent) as string[]).push(block.id);
+  }
+  for (const list of childrenOf.values()) {
+    list.sort((a, b) => {
+      const ba = ctx.blocks.get(a) as Block;
+      const bb = ctx.blocks.get(b) as Block;
+      return ba.minOrder - bb.minOrder || a.localeCompare(b);
+    });
+  }
+
+  const layoutSubtree = (blockId: string, ancestors: Set<string>): GridSubtreeLayout => {
+    const block = ctx.blocks.get(blockId) as Block;
+    const placements = new Map<string, Point>();
+    placements.set(blockId, { x: 0, y: 0 });
+    let left = -block.width / 2;
+    let right = block.width / 2;
+    let bottom = CARD_H / 2;
+    const childIds = (childrenOf.get(blockId) ?? []).filter((id) => !ancestors.has(id));
+    if (childIds.length > 0) {
+      const nextAncestors = new Set(ancestors);
+      nextAncestors.add(blockId);
+      const childLayouts = childIds.map((id) => layoutSubtree(id, nextAncestors));
+      const allLeafChildren = childLayouts.every((child) => child.height <= CARD_H + 0.01);
+      let chosen: GridArrangement;
+      if (allLeafChildren) {
+        const columns = Math.ceil(Math.sqrt(childIds.length));
+        chosen = arrangeGridRows(
+          childLayouts,
+          columns,
+          true,
+          block.width,
+          GRID_H_GAP,
+          GRID_V_GAP,
+          GRID_ROW_GAP,
+        );
+      } else {
+        let best: GridArrangement | null = null;
+        let bestCost = Infinity;
+        for (let columns = Math.min(2, childIds.length); columns <= childIds.length; columns += 1) {
+          const candidate = arrangeGridRows(
+            childLayouts,
+            columns,
+            false,
+            block.width,
+            GRID_H_GAP,
+            GRID_V_GAP,
+            GRID_ROW_GAP,
+          );
+          const cost = gridArrangementCost(candidate);
+          if (cost < bestCost - 1e-6) {
+            bestCost = cost;
+            best = candidate;
+          }
+        }
+        chosen = best as GridArrangement;
+      }
+      childLayouts.forEach((child, index) => {
+        const position = chosen.positions[index] as Point;
+        for (const [id, point] of child.placements) {
+          placements.set(id, { x: point.x + position.x, y: point.y + position.y });
+        }
+      });
+      left = chosen.left;
+      right = chosen.right;
+      bottom = chosen.bottom;
+    }
+    return {
+      width: right - left,
+      left,
+      right,
+      top: -CARD_H / 2,
+      bottom,
+      height: bottom + CARD_H / 2,
+      placements,
+    };
+  };
+
+  // Build undirected connected components over blocks (partner pairs already collapsed into
+  // blocks; parent-child links from every union, including shared children, connect them).
+  const adjacency = new Map<string, Set<string>>();
+  for (const block of sortedBlocks) adjacency.set(block.id, new Set());
+  for (const block of sortedBlocks) {
+    for (const parentId of block.parentBlocks) {
+      if (parentId === block.id || !ctx.blocks.has(parentId)) continue;
+      (adjacency.get(block.id) as Set<string>).add(parentId);
+      (adjacency.get(parentId) as Set<string>).add(block.id);
+    }
+  }
+  const seen = new Set<string>();
+  const componentBlocks: Block[][] = [];
+  for (const block of sortedBlocks) {
+    if (seen.has(block.id)) continue;
+    const stack = [block.id];
+    seen.add(block.id);
+    const members: Block[] = [];
+    while (stack.length > 0) {
+      const id = stack.pop() as string;
+      const current = ctx.blocks.get(id);
+      if (!current) continue;
+      members.push(current);
+      for (const next of adjacency.get(id) ?? []) {
+        if (!seen.has(next)) {
+          seen.add(next);
+          stack.push(next);
+        }
+      }
+    }
+    members.sort((a, b) => a.minOrder - b.minOrder || a.id.localeCompare(b.id));
+    componentBlocks.push(members);
+  }
+  componentBlocks.sort((a, b) => {
+    const fa = a[0] as Block;
+    const fb = b[0] as Block;
+    return fa.minOrder - fb.minOrder || fa.id.localeCompare(fb.id);
+  });
+
+  interface ComponentLayout {
+    width: number;
+    height: number;
+    placements: Map<string, Point>;
+  }
+  const componentLayouts: ComponentLayout[] = [];
+  for (const members of componentBlocks) {
+    const memberIds = new Set(members.map((block) => block.id));
+    const rootIds = members
+      .filter((block) => {
+        const parent = primaryParent.get(block.id);
+        return !parent || !memberIds.has(parent);
+      })
+      .map((block) => block.id);
+    if (rootIds.length === 0) rootIds.push((members[0] as Block).id);
+    // A root that is a secondary parent of a shared child inside another root's tree must stay
+    // on the top row, otherwise it would be drawn below its own child when roots are packed.
+    const rootIdSet = new Set(rootIds);
+    const constrainedRoots = new Set<string>();
+    for (const member of members) {
+      const primary = primaryParent.get(member.id);
+      for (const parentId of member.parentBlocks) {
+        if (parentId !== primary && rootIdSet.has(parentId)) constrainedRoots.add(parentId);
+      }
+    }
+    if (constrainedRoots.size > 0) {
+      rootIds.sort((a, b) => {
+        const ca = constrainedRoots.has(a) ? 0 : 1;
+        const cb = constrainedRoots.has(b) ? 0 : 1;
+        return ca - cb;
+      });
+    }
+    const constrainedCount = rootIds.filter((id) => constrainedRoots.has(id)).length;
+    const rootLayouts = rootIds.map((id) => layoutSubtree(id, new Set()));
+    const covered = new Set<string>();
+    for (const layout of rootLayouts) for (const id of layout.placements.keys()) covered.add(id);
+    for (const member of members) {
+      if (covered.has(member.id)) continue;
+      const extra = layoutSubtree(member.id, new Set());
+      for (const id of extra.placements.keys()) covered.add(id);
+      rootLayouts.push(extra);
+    }
+    // A small set of roots stands side by side on the top generation. When a big connected
+    // family has many unrelated root couples, pack those root trees into a compact forest grid.
+    let rootArrangement: GridArrangement;
+    if (rootLayouts.length <= 3) {
+      rootArrangement = arrangeGridRows(
+        rootLayouts,
+        rootLayouts.length,
+        false,
+        0,
+        GRID_ROOT_GAP,
+        GRID_V_GAP,
+        GRID_ROW_GAP,
+      );
+    } else {
+      const chooseBest = (layouts: GridSubtreeLayout[]): GridArrangement => {
+        let best: GridArrangement | null = null;
+        let bestCost = Infinity;
+        for (let columns = 1; columns <= layouts.length; columns += 1) {
+          const candidate = arrangeGridRows(
+            layouts,
+            columns,
+            false,
+            0,
+            GRID_ROOT_GAP,
+            GRID_V_GAP,
+            GRID_ROW_GAP,
+          );
+          const cost = gridArrangementCost(candidate);
+          if (cost < bestCost - 1e-6) {
+            bestCost = cost;
+            best = candidate;
+          }
+        }
+        return best as GridArrangement;
+      };
+      if (constrainedCount > 0 && constrainedCount < rootLayouts.length) {
+        const topLayouts = rootLayouts.slice(0, constrainedCount);
+        const restLayouts = rootLayouts.slice(constrainedCount);
+        const topArrangement = arrangeGridRows(
+          topLayouts,
+          topLayouts.length,
+          false,
+          0,
+          GRID_ROOT_GAP,
+          GRID_V_GAP,
+          GRID_ROW_GAP,
+        );
+        const restArrangement = chooseBest(restLayouts);
+        const restOffset = topArrangement.bottom + GRID_ROW_GAP;
+        const positions = [
+          ...topArrangement.positions,
+          ...restArrangement.positions.map((position) => ({
+            x: position.x,
+            y: position.y + restOffset,
+          })),
+        ];
+        const left = Math.min(topArrangement.left, restArrangement.left);
+        const right = Math.max(topArrangement.right, restArrangement.right);
+        const bottom = Math.max(topArrangement.bottom, restArrangement.bottom + restOffset);
+        rootArrangement = { positions, left, right, bottom, width: right - left, height: bottom };
+      } else {
+        rootArrangement = chooseBest(rootLayouts);
+      }
+    }
+    const raw = new Map<string, Point>();
+    rootLayouts.forEach((root, index) => {
+      const rootPosition = rootArrangement.positions[index] as Point;
+      for (const [id, point] of root.placements) {
+        raw.set(id, { x: point.x + rootPosition.x, y: point.y + rootPosition.y });
+      }
+    });
+    // Normalise the component box so its top-left corner is (0, 0).
+    const left = rootArrangement.left;
+    const placements = new Map<string, Point>();
+    for (const [id, point] of raw) placements.set(id, { x: point.x - left, y: point.y });
+    componentLayouts.push({
+      width: rootArrangement.width,
+      height: rootArrangement.bottom,
+      placements,
+    });
+  }
+
+  // Pack separate, disconnected family trees into a compact forest grid.
+  const arrangeComponents = (columns: number): GridArrangement => {
+    const positions: Point[] = new Array(componentLayouts.length);
+    let left = Infinity;
+    let right = -Infinity;
+    let bottom = 0;
+    let rowTop = 0;
+    let index = 0;
+    for (let start = 0; start < componentLayouts.length; start += columns) {
+      const row = componentLayouts.slice(start, start + columns);
+      const rowWidth =
+        row.reduce((sum, component) => sum + component.width, 0) +
+        (row.length - 1) * GRID_ROOT_GAP;
+      const rowHeight = row.reduce((tallest, component) => Math.max(tallest, component.height), 0);
+      let cursor = -rowWidth / 2;
+      for (const component of row) {
+        positions[index] = { x: cursor, y: rowTop };
+        index += 1;
+        left = Math.min(left, cursor);
+        right = Math.max(right, cursor + component.width);
+        bottom = Math.max(bottom, rowTop + component.height);
+        cursor += component.width + GRID_ROOT_GAP;
+      }
+      rowTop += rowHeight + GRID_ROW_GAP;
+    }
+    return {
+      positions,
+      width: right - left,
+      left,
+      right,
+      bottom,
+      height: bottom,
+    };
+  };
+  let bestForest: GridArrangement | null = null;
+  let bestForestCost = Infinity;
+  for (let columns = 1; columns <= componentLayouts.length; columns += 1) {
+    const candidate = arrangeComponents(columns);
+    const cost = gridArrangementCost(candidate);
+    if (cost < bestForestCost - 1e-6) {
+      bestForestCost = cost;
+      bestForest = candidate;
+    }
+  }
+  const forestArrangement = bestForest as GridArrangement;
+  const centers = new Map<string, Point>();
+  componentLayouts.forEach((component, index) => {
+    const position = forestArrangement.positions[index] as Point;
+    for (const [id, point] of component.placements) {
+      centers.set(id, { x: point.x + position.x, y: point.y + position.y });
+    }
+  });
+  return centers;
+}
+
 function finalizeFreeformLayout(ctx: FreeformContext, blockCenters: Map<string, Point>): FamilyLayout {
   let minLeft = Infinity;
   let maxRight = -Infinity;
@@ -2699,9 +3052,9 @@ function buildFreeformLayout(ctx: FreeformContext, mode: Exclude<LayoutMode, 'ge
   const childMap = buildChildBlocks(ctx);
   const blockCenters =
     mode === 'compact'
-      ? placeCompactBlocks(ctx, childMap, 'compact')
+      ? placeCompactBlocks(ctx, childMap)
       : mode === 'grid'
-        ? placeCompactBlocks(ctx, childMap, 'grid')
+        ? placeGridBlocks(ctx)
         : placeCenteredBlocks(ctx);
   return finalizeFreeformLayout(ctx, blockCenters);
 }

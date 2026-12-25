@@ -917,91 +917,68 @@ export function renderFullFanChartSvg(
       }
 
       const years = fanYears(person);
-      const radialMode = !photo && spanDeg < RADIAL_LABEL_MAX_SPAN && chordMid < thickness * RADIAL_LABEL_MAX_CHORD_RATIO;
-      const rotation =
-        midDeg > 90 && midDeg <= 270 ? midDeg - 180 : midDeg > 270 ? midDeg - 360 : midDeg;
-      if (radialMode) {
-        const geometry: RadialGeometry = {
-          textRadius: midRadius,
-          radialBudget: thickness * 0.86,
-          chordAt: (radius) => 2 * radius * spanSin,
+      // Full-circle labels follow the curve of the ring. Mom's (upper) arcs read left to right
+      // over the top; Dad's (lower) arcs read left to right underneath, both upright.
+      const arcWidth = Math.max(
+        maxTextWidth,
+        spanRad * Math.max(rInner + 8, textRadius - 30) * 0.78,
+      );
+      const maxLines = generation <= 4 ? 2 : generation <= 6 && chordMid >= 92 ? 2 : 1;
+      const label = fitLabel(
+        displayName(person),
+        years,
+        arcWidth,
+        maxTextHeight,
+        baseFont,
+        Math.max(6.5, baseFont * 0.56),
+        maxLines,
+      );
+      if (label) {
+        const lineHeight = label.font * 1.08;
+        const nameHeight = label.lines.length * lineHeight;
+        const dateHeight = label.showDate ? label.dateFont * 1.38 : 0;
+        const totalHeight = nameHeight + dateHeight;
+        const midX = cx + Math.cos(midRad) * midRadius;
+        const midY = cy + Math.sin(midRad) * midRadius;
+        const clipId = `full-fan-text-${generation}-${slot}`;
+        defs.push(`<clipPath id="${clipId}"><path d="${path}"/></clipPath>`);
+        const pointOnCircle = (radius: number, angleDeg: number): string => {
+          const rad = (angleDeg * Math.PI) / 180;
+          return `${num(cx + Math.cos(rad) * radius)} ${num(cy + Math.sin(rad) * radius)}`;
         };
-        const label = fitRadialLabel(
-          displayName(person),
-          person.givenName.trim(),
-          years,
-          geometry,
-          baseFont,
-          Math.max(6.5, baseFont * 0.56),
-        );
-        if (label) {
-          const textPoint = {
-            x: cx + Math.cos(midRad) * midRadius,
-            y: cy + Math.sin(midRad) * midRadius,
-          };
-          const nameHeight = label.lines.length * label.font * 1.08;
-          const dateHeight = label.showDate ? label.dateFont * 1.38 : 0;
-          const totalHeight = nameHeight + dateHeight;
-          const topY = -totalHeight / 2;
-          const clipId = `full-fan-text-${generation}-${slot}`;
-          defs.push(`<clipPath id="${clipId}"><path d="${path}"/></clipPath>`);
-          const parts: string[] = [
-            `<g clip-path="url(#${clipId})" data-fan-label="${generation}-${slot}" data-fan-rotate="${num(rotation)}"><g transform="translate(${num(textPoint.x)} ${num(textPoint.y)}) rotate(${num(rotation)})">`,
-          ];
-          label.lines.forEach((line, index) => {
-            const baseline = topY + label.font * 0.84 + index * label.font * 1.08;
-            parts.push(
-              `<text x="0" y="${num(baseline)}" text-anchor="middle" font-family="${SERIF}" font-size="${num(label.font)}" font-weight="${generation <= 2 ? 600 : 700}" fill="${ink}">${escapeXml(line)}</text>`,
-            );
-          });
-          if (label.showDate) {
-            const dateBaseline = topY + nameHeight + label.dateFont * 0.97;
-            parts.push(
-              `<text x="0" y="${num(dateBaseline)}" text-anchor="middle" font-family="${SANS}" font-size="${num(label.dateFont)}" font-weight="700" fill="${subInk}">${escapeXml(years)}</text>`,
-            );
-          }
-          parts.push('</g></g>');
-          body.push(parts.join(''));
+        const arcPath = (radius: number): string => {
+          // Maternal wedges run clockwise over the top; paternal wedges run counter-clockwise
+          // underneath so the text stays upright and reads left-to-right on both halves.
+          const fromDeg = side === 'maternal' ? startDeg : endDeg;
+          const toDeg = side === 'maternal' ? endDeg : startDeg;
+          const sweep = side === 'maternal' ? 1 : 0;
+          return `M ${pointOnCircle(radius, fromDeg)} A ${num(radius)} ${num(radius)} 0 0 ${sweep} ${pointOnCircle(radius, toDeg)}`;
+        };
+        const radiusForOffset = (offset: number): number =>
+          side === 'maternal' ? textRadius - offset : textRadius + offset;
+        const parts: string[] = [
+          `<g clip-path="url(#${clipId})" data-fan-label="${generation}-${slot}" data-fan-mid-x="${num(midX)}" data-fan-mid-y="${num(midY)}" data-fan-side="${side}" data-fan-curve="1">`,
+        ];
+        label.lines.forEach((line, index) => {
+          const offset = -totalHeight / 2 + label.font * 0.84 + index * lineHeight;
+          const radius = radiusForOffset(offset);
+          const arcId = `full-fan-arc-${generation}-${slot}-${index}`;
+          defs.push(`<path id="${arcId}" d="${arcPath(radius)}"/>`);
+          parts.push(
+            `<text text-anchor="middle" font-family="${SERIF}" font-size="${num(label.font)}" font-weight="${generation <= 2 ? 600 : 700}" fill="${ink}"><textPath href="#${arcId}" startOffset="50%">${escapeXml(line)}</textPath></text>`,
+          );
+        });
+        if (label.showDate) {
+          const offset = -totalHeight / 2 + nameHeight + label.dateFont * 0.97;
+          const radius = radiusForOffset(offset);
+          const arcId = `full-fan-arc-${generation}-${slot}-date`;
+          defs.push(`<path id="${arcId}" d="${arcPath(radius)}"/>`);
+          parts.push(
+            `<text text-anchor="middle" font-family="${SANS}" font-size="${num(label.dateFont)}" font-weight="700" fill="${subInk}"><textPath href="#${arcId}" startOffset="50%">${escapeXml(years)}</textPath></text>`,
+          );
         }
-      } else {
-        const maxLines =
-          generation <= 4 ? 2 : generation <= 6 && chordMid >= 92 ? 2 : 1;
-        const label = fitLabel(
-          displayName(person),
-          years,
-          maxTextWidth,
-          maxTextHeight,
-          baseFont,
-          Math.max(6.5, baseFont * 0.56),
-          maxLines,
-        );
-        if (label) {
-          const textPoint = {
-            x: cx + Math.cos(midRad) * textRadius,
-            y: cy + Math.sin(midRad) * textRadius,
-          };
-          const nameHeight = label.lines.length * label.font * 1.08;
-          const dateHeight = label.showDate ? label.dateFont * 1.38 : 0;
-          const totalHeight = nameHeight + dateHeight;
-          const topY = textPoint.y - totalHeight / 2;
-          const clipId = `full-fan-text-${generation}-${slot}`;
-          defs.push(`<clipPath id="${clipId}"><path d="${path}"/></clipPath>`);
-          const parts: string[] = [`<g clip-path="url(#${clipId})" data-fan-label="${generation}-${slot}">`];
-          label.lines.forEach((line, index) => {
-            const baseline = topY + label.font * 0.84 + index * label.font * 1.08;
-            parts.push(
-              `<text x="${num(textPoint.x)}" y="${num(baseline)}" text-anchor="middle" font-family="${SERIF}" font-size="${num(label.font)}" font-weight="${generation <= 2 ? 600 : 700}" fill="${ink}">${escapeXml(line)}</text>`,
-            );
-          });
-          if (label.showDate) {
-            const dateBaseline = topY + nameHeight + label.dateFont * 0.97;
-            parts.push(
-              `<text x="${num(textPoint.x)}" y="${num(dateBaseline)}" text-anchor="middle" font-family="${SANS}" font-size="${num(label.dateFont)}" font-weight="700" fill="${subInk}">${escapeXml(years)}</text>`,
-            );
-          }
-          parts.push('</g>');
-          body.push(parts.join(''));
-        }
+        parts.push('</g>');
+        body.push(parts.join(''));
       }
     }
   }

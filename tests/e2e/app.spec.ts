@@ -471,9 +471,8 @@ test('switches between generations, compact families, family grid and centered t
   await expect(page.locator('.canvas-stats')).toContainText('4');
   await expect(page.locator('.canvas-stats')).toContainText('generations');
 
-  // The demo families have at most two children, so its grid tiles match compact tiles; grid
-  // geometry with larger families is covered by the unit layout suite. Switching still applies
-  // cleanly and keeps every card and the real generation count.
+  // Recursive family grid has no generation row bands but still reports the real generation
+  // count; detailed grid geometry and recursion are covered by the unit layout suite.
   await select.selectOption('grid');
   await expect(select).toHaveValue('grid');
   await expect(page.locator('.rl-node')).toHaveCount(35);
@@ -499,48 +498,88 @@ test('switches between generations, compact families, family grid and centered t
   await expect.poll(readTransform).toBe(generationTransform);
 });
 
-test('filters the tree by family name, hides other-surname spouses, and restores the full tree', async ({ page, request }) => {
+test('filters the tree with family-name checkboxes, hides unticked families and restores the full tree', async ({ page, request }) => {
   const name = uniqueName('E2E Family Filter');
   const project = await apiCreate(request, { template: 'demo', name });
   await page.goto(`/project/${project.id}`, { waitUntil: 'networkidle' });
   await expect(page.locator('.rl-node')).toHaveCount(35);
 
-  const filter = page.locator('[data-testid="family-filter-select"]');
-  await expect(filter).toBeVisible();
-  await expect(filter).toHaveValue('');
-  const options = await filter.locator('option').allInnerTexts();
-  expect(options).toContain('Marchetti');
-  expect(options).toContain('Novák');
-  expect(options[0]).toContain('All family names');
+  const filterButton = page.locator('[data-testid="family-filter-button"]');
+  await expect(filterButton).toBeVisible();
+  await expect(filterButton).toContainText('All names');
+  await filterButton.click();
+  const panel = page.locator('.family-filter-panel');
+  await expect(panel).toBeVisible();
+  await expect(filterButton).toHaveAttribute('aria-expanded', 'true');
 
+  const familyNames = [...new Set(project.people.map((person) => person.familyName.trim()).filter(Boolean))];
+  const optionNames = await page.locator('.family-filter-option-name').allTextContents();
+  expect(optionNames.length).toBe(familyNames.length);
+  expect(optionNames).toContain('Marchetti');
+  expect(optionNames).toContain('Novák');
+  const checkboxes = page.locator('.family-filter-option input');
+  expect(await checkboxes.count()).toBe(familyNames.length);
+  for (let index = 0; index < (await checkboxes.count()); index += 1) {
+    await expect(checkboxes.nth(index)).toBeChecked();
+  }
+
+  // Unticking one family removes exactly its people, including spouses with that surname.
+  const novakOption = page.locator('.family-filter-option', {
+    has: page.locator('.family-filter-option-name', { hasText: /^Novák$/ }),
+  });
+  await novakOption.locator('input').uncheck();
+  const expectedWithoutNovak = project.people.filter((person) => person.familyName !== 'Novák').length;
+  await expect(page.locator('.rl-node')).toHaveCount(expectedWithoutNovak);
+  await expect(page.locator('.canvas-stats')).toContainText(String(expectedWithoutNovak));
+  await expect(filterButton).toContainText(`${familyNames.length - 1} of ${familyNames.length}`);
+  const withoutNovakText = (await page.locator('.rl-node').allTextContents()).join(' ');
+  expect(withoutNovakText).not.toMatch(/\bNOVÁK\b/);
+  expect(withoutNovakText).toContain('Elena');
+
+  // Ticking it back on restores all 35 people.
+  await novakOption.locator('input').check();
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+  await expect(filterButton).toContainText('All names');
+
+  // Keep only Marchetti enabled by unticking every other family checkbox.
   const expectedMarchetti = project.people.filter((person) => person.familyName === 'Marchetti');
   expect(expectedMarchetti.length).toBeGreaterThan(2);
   expect(expectedMarchetti.length).toBeLessThan(35);
-  await filter.selectOption('Marchetti');
+  for (const familyName of familyNames) {
+    if (familyName === 'Marchetti') continue;
+    const option = page.locator('.family-filter-option', {
+      has: page.locator('.family-filter-option-name', { hasText: new RegExp(`^${familyName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }),
+    });
+    const box = option.locator('input');
+    if (await box.isChecked()) await box.uncheck();
+  }
   await expect(page.locator('.rl-node')).toHaveCount(expectedMarchetti.length);
   await expect(page.locator('.canvas-stats')).toContainText(String(expectedMarchetti.length));
-  const texts = await page.locator('.rl-node').allTextContents();
-  const joined = texts.join(' ');
-  expect(joined).toContain('MARCHETTI');
-  expect(joined).not.toContain('NOVÁK');
-  expect(joined).not.toContain('LAURENT');
-  expect(joined).toContain('Elena');
-  expect(joined).not.toContain('Petr');
+  await expect(filterButton).toContainText(`1 of ${familyNames.length}`);
+  const marchettiText = (await page.locator('.rl-node').allTextContents()).join(' ');
+  expect(marchettiText).toContain('MARCHETTI');
+  expect(marchettiText).not.toMatch(/\bNOVÁK\b/);
+  expect(marchettiText).not.toContain('LAURENT');
+  expect(marchettiText).toContain('Elena');
+  expect(marchettiText).not.toContain('Petr');
+  // The last enabled family cannot be unticked, so the canvas never becomes inaccessible.
+  const marchettiOption = page.locator('.family-filter-option', {
+    has: page.locator('.family-filter-option-name', { hasText: /^Marchetti$/ }),
+  });
+  await expect(marchettiOption.locator('input')).toBeDisabled();
 
-  // Filtering never changes the saved project; clearing restores every card.
+  // Filtering is view-only; the server copy stays untouched.
   const serverProject = await apiGetProject(request, project.id);
   expect(serverProject.people).toHaveLength(35);
   expect(serverProject.revision).toBe(project.revision);
-  await filter.selectOption('');
-  await expect(page.locator('.rl-node')).toHaveCount(35);
-  await expect(page.locator('.rl-node').filter({ hasText: 'Petr' })).toHaveCount(1);
 
-  // A surname shared by only a few people also works (e.g. Laurent -> Sophie only).
-  await filter.selectOption('Laurent');
-  await expect(page.locator('.rl-node')).toHaveCount(1);
-  await expect(page.locator('.rl-node')).toContainText('Sophie');
-  await filter.selectOption('');
+  // Show all resets every checkbox and closes cleanly with Escape.
+  await page.locator('[data-testid="family-filter-all"]').click();
   await expect(page.locator('.rl-node')).toHaveCount(35);
+  await expect(filterButton).toContainText('All names');
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(filterButton).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('exports an ancestor fan chart for any chosen person as a PNG or SVG keepsake', async ({ page, request }, testInfo) => {
