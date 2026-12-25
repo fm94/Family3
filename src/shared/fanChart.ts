@@ -792,3 +792,339 @@ export function renderFanChartSvg(
   ].join('\n');
   return { svg, width: W, height: H };
 }
+
+/** Logical SVG canvas for the full-circle ancestor fan chart. */
+export const FULL_FAN_CHART_WIDTH = 2400;
+export const FULL_FAN_CHART_HEIGHT = 2200;
+
+/**
+ * Draw the full-circle variant of the ancestor fan: the focus medallion sits in the centre,
+ * Mom's ancestors fill the upper half (terracotta) and Dad's ancestors fill the lower half
+ * (blue). Every generation is a full concentric ring, splitting recursively at each midpoint
+ * exactly like the half fan; the first parent of a wedge sits on the left and the second on the
+ * right. Photos, dashed missing-parent placeholders, labels and export chrome match the half fan.
+ */
+export function renderFullFanChartSvg(
+  data: FanChartData,
+  options: RenderFanChartOptions = {},
+): RenderedFanChart {
+  const W = FULL_FAN_CHART_WIDTH;
+  const H = FULL_FAN_CHART_HEIGHT;
+  const cx = W / 2;
+  const cy = 1120;
+  const rootR = 150;
+  const fanInner = 182;
+  const maxOuter = Math.min(cx - 90, cy - 220, H - 90 - cy);
+  const depth = data.generations;
+  const ring = depth > 0 ? (maxOuter - fanInner) / depth : 0;
+  const defs: string[] = [];
+  const body: string[] = [];
+
+  defs.push(
+    '<pattern id="fan-dots" width="32" height="32" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.05" fill="#D9CDBB"/></pattern>',
+  );
+  body.push(`<rect width="${W}" height="${H}" fill="${PAPER}"/>`);
+  body.push(`<rect width="${W}" height="${H}" fill="url(#fan-dots)" opacity="0.5"/>`);
+
+  for (let generation = 1; generation <= depth; generation += 1) {
+    const count = 2 ** generation;
+    const half = count / 2;
+    const spanDeg = 360 / count;
+    const rInner = fanInner + (generation - 1) * ring;
+    const rOuter = fanInner + generation * ring;
+    const thickness = rOuter - rInner;
+    const row = data.slots[generation - 1] ?? new Array<Person | null>(count).fill(null);
+    const baseFont = NAME_FONTS[Math.min(NAME_FONTS.length - 1, generation - 1)] as number;
+    for (let slot = 0; slot < count; slot += 1) {
+      const person = row[slot] ?? null;
+      let startDeg: number;
+      let endDeg: number;
+      let side: 'paternal' | 'maternal';
+      if (slot < half) {
+        // Dad's side: lower half, left-to-right in slot order.
+        const k = slot;
+        startDeg = 180 - (k + 1) * spanDeg;
+        endDeg = 180 - k * spanDeg;
+        side = 'paternal';
+      } else {
+        // Mom's side: upper half, left-to-right in slot order.
+        const j = slot - half;
+        startDeg = 180 + j * spanDeg;
+        endDeg = startDeg + spanDeg;
+        side = 'maternal';
+      }
+      const path = wedgePath(cx, cy, rInner, rOuter, startDeg, endDeg);
+      if (!person) {
+        const parentKnown =
+          generation === 1 || Boolean(data.slots[generation - 2]?.[Math.floor(slot / 2)]);
+        if (parentKnown) {
+          body.push(
+            `<path d="${path}" fill="#EFE4D6" fill-opacity="0.68" stroke="#B8A68F" stroke-width="1.7" stroke-dasharray="7 7" stroke-linejoin="round"/>`,
+          );
+        }
+        continue;
+      }
+      const palette = side === 'paternal' ? PATERNAL : MATERNAL;
+      const shade = Math.min(palette.length - 1, generation - 1);
+      const fill = palette[shade] as string;
+      const lightText = generation <= 4;
+      const ink = lightText ? '#FFF9F0' : side === 'paternal' ? '#17324B' : '#4A211B';
+      const subInk = lightText ? 'rgba(255,249,240,0.9)' : side === 'paternal' ? 'rgba(23,50,75,0.82)' : 'rgba(74,33,27,0.82)';
+      body.push(
+        `<path d="${path}" fill="${fill}" stroke="${PAPER}" stroke-width="2.6" stroke-linejoin="round"/>`,
+      );
+
+      const spanRad = (spanDeg * Math.PI) / 180;
+      const midDeg = (startDeg + endDeg) / 2;
+      const midRad = (midDeg * Math.PI) / 180;
+      const spanSin = Math.sin(spanRad / 2);
+      const midRadius = (rInner + rOuter) / 2;
+      const chordMid = 2 * midRadius * spanSin;
+      let photo: { x: number; y: number; r: number } | null = null;
+      let textRadius = midRadius;
+      let maxTextWidth = Math.max(18, chordMid * 0.7);
+      let maxTextHeight = Math.max(10, thickness * 0.78);
+      if (person.photo && generation <= 4 && thickness >= 104 && chordMid >= 150) {
+        let pr = Math.min(38, thickness * 0.19, chordMid * 0.17);
+        let photoRadius = rOuter - 10 - pr;
+        pr = Math.min(pr, photoRadius * spanSin - 5);
+        if (pr >= 13) {
+          photoRadius = rOuter - 10 - pr;
+          const innerEdge = photoRadius - pr;
+          const textBand = innerEdge - rInner - 8;
+          if (textBand >= 24) {
+            photo = {
+              x: cx + Math.cos(midRad) * photoRadius,
+              y: cy + Math.sin(midRad) * photoRadius,
+              r: pr,
+            };
+            textRadius = rInner + 8 + textBand / 2;
+            maxTextHeight = textBand * 0.94;
+            maxTextWidth = Math.max(18, 2 * textRadius * spanSin * 0.7);
+          }
+        }
+      }
+      if (photo) {
+        const clipId = `full-fan-photo-${generation}-${slot}`;
+        defs.push(
+          `<clipPath id="${clipId}"><circle cx="${num(photo.x)}" cy="${num(photo.y)}" r="${num(photo.r)}"/></clipPath>`,
+        );
+        body.push(
+          `<circle cx="${num(photo.x)}" cy="${num(photo.y)}" r="${num(photo.r + 2.5)}" fill="${PAPER}" stroke="${PAPER}" stroke-width="2"/>`,
+          `<image href="${escapeXml(person.photo)}" x="${num(photo.x - photo.r)}" y="${num(photo.y - photo.r)}" width="${num(photo.r * 2)}" height="${num(photo.r * 2)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${clipId})"/>`,
+          `<circle cx="${num(photo.x)}" cy="${num(photo.y)}" r="${num(photo.r)}" fill="none" stroke="rgba(255,255,255,0.62)" stroke-width="1.5"/>`,
+        );
+      }
+
+      const years = fanYears(person);
+      const radialMode = !photo && spanDeg < RADIAL_LABEL_MAX_SPAN && chordMid < thickness * RADIAL_LABEL_MAX_CHORD_RATIO;
+      const rotation =
+        midDeg > 90 && midDeg <= 270 ? midDeg - 180 : midDeg > 270 ? midDeg - 360 : midDeg;
+      if (radialMode) {
+        const geometry: RadialGeometry = {
+          textRadius: midRadius,
+          radialBudget: thickness * 0.86,
+          chordAt: (radius) => 2 * radius * spanSin,
+        };
+        const label = fitRadialLabel(
+          displayName(person),
+          person.givenName.trim(),
+          years,
+          geometry,
+          baseFont,
+          Math.max(6.5, baseFont * 0.56),
+        );
+        if (label) {
+          const textPoint = {
+            x: cx + Math.cos(midRad) * midRadius,
+            y: cy + Math.sin(midRad) * midRadius,
+          };
+          const nameHeight = label.lines.length * label.font * 1.08;
+          const dateHeight = label.showDate ? label.dateFont * 1.38 : 0;
+          const totalHeight = nameHeight + dateHeight;
+          const topY = -totalHeight / 2;
+          const clipId = `full-fan-text-${generation}-${slot}`;
+          defs.push(`<clipPath id="${clipId}"><path d="${path}"/></clipPath>`);
+          const parts: string[] = [
+            `<g clip-path="url(#${clipId})" data-fan-label="${generation}-${slot}" data-fan-rotate="${num(rotation)}"><g transform="translate(${num(textPoint.x)} ${num(textPoint.y)}) rotate(${num(rotation)})">`,
+          ];
+          label.lines.forEach((line, index) => {
+            const baseline = topY + label.font * 0.84 + index * label.font * 1.08;
+            parts.push(
+              `<text x="0" y="${num(baseline)}" text-anchor="middle" font-family="${SERIF}" font-size="${num(label.font)}" font-weight="${generation <= 2 ? 600 : 700}" fill="${ink}">${escapeXml(line)}</text>`,
+            );
+          });
+          if (label.showDate) {
+            const dateBaseline = topY + nameHeight + label.dateFont * 0.97;
+            parts.push(
+              `<text x="0" y="${num(dateBaseline)}" text-anchor="middle" font-family="${SANS}" font-size="${num(label.dateFont)}" font-weight="700" fill="${subInk}">${escapeXml(years)}</text>`,
+            );
+          }
+          parts.push('</g></g>');
+          body.push(parts.join(''));
+        }
+      } else {
+        const maxLines =
+          generation <= 4 ? 2 : generation <= 6 && chordMid >= 92 ? 2 : 1;
+        const label = fitLabel(
+          displayName(person),
+          years,
+          maxTextWidth,
+          maxTextHeight,
+          baseFont,
+          Math.max(6.5, baseFont * 0.56),
+          maxLines,
+        );
+        if (label) {
+          const textPoint = {
+            x: cx + Math.cos(midRad) * textRadius,
+            y: cy + Math.sin(midRad) * textRadius,
+          };
+          const nameHeight = label.lines.length * label.font * 1.08;
+          const dateHeight = label.showDate ? label.dateFont * 1.38 : 0;
+          const totalHeight = nameHeight + dateHeight;
+          const topY = textPoint.y - totalHeight / 2;
+          const clipId = `full-fan-text-${generation}-${slot}`;
+          defs.push(`<clipPath id="${clipId}"><path d="${path}"/></clipPath>`);
+          const parts: string[] = [`<g clip-path="url(#${clipId})" data-fan-label="${generation}-${slot}">`];
+          label.lines.forEach((line, index) => {
+            const baseline = topY + label.font * 0.84 + index * label.font * 1.08;
+            parts.push(
+              `<text x="${num(textPoint.x)}" y="${num(baseline)}" text-anchor="middle" font-family="${SERIF}" font-size="${num(label.font)}" font-weight="${generation <= 2 ? 600 : 700}" fill="${ink}">${escapeXml(line)}</text>`,
+            );
+          });
+          if (label.showDate) {
+            const dateBaseline = topY + nameHeight + label.dateFont * 0.97;
+            parts.push(
+              `<text x="${num(textPoint.x)}" y="${num(dateBaseline)}" text-anchor="middle" font-family="${SANS}" font-size="${num(label.dateFont)}" font-weight="700" fill="${subInk}">${escapeXml(years)}</text>`,
+            );
+          }
+          parts.push('</g>');
+          body.push(parts.join(''));
+        }
+      }
+    }
+  }
+
+  // Upper/lower side captions outside the circle.
+  if (depth > 0) {
+    const topY = cy - maxOuter - 28;
+    const bottomY = cy + maxOuter + 42;
+    body.push(
+      `<text x="${cx}" y="${topY}" text-anchor="middle" font-family="${SANS}" font-size="14" font-weight="800" letter-spacing="2.2" fill="#A94E43">${escapeXml(t('fan.fullSideMom'))}</text>`,
+      `<text x="${cx}" y="${bottomY}" text-anchor="middle" font-family="${SANS}" font-size="14" font-weight="800" letter-spacing="2.2" fill="#396894">${escapeXml(t('fan.fullSideDad'))}</text>`,
+    );
+  }
+
+  // Focus medallion in the centre of the circle.
+  body.push(
+    `<circle cx="${cx}" cy="${cy}" r="${rootR + 12}" fill="${PAPER}" stroke="#E7D8C4" stroke-width="2"/>`,
+  );
+  if (data.focus.photo) {
+    defs.push(
+      `<clipPath id="full-fan-root-photo"><circle cx="${cx}" cy="${cy}" r="${rootR - 5}"/></clipPath>`,
+    );
+    body.push(
+      `<circle cx="${cx}" cy="${cy}" r="${rootR}" fill="#E9DBC9"/>`,
+      `<image href="${escapeXml(data.focus.photo)}" x="${cx - rootR + 5}" y="${cy - rootR + 5}" width="${(rootR - 5) * 2}" height="${(rootR - 5) * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#full-fan-root-photo)"/>`,
+    );
+    const ribbonName = fitSingleLine(displayName(data.focus), 15, 10, 236);
+    const ribbonY = cy + rootR - 52;
+    body.push(
+      `<rect x="${cx - 132}" y="${ribbonY}" width="264" height="38" rx="19" fill="rgba(24,34,40,0.82)"/>`,
+      `<text x="${cx}" y="${ribbonY + 24}" text-anchor="middle" font-family="${SERIF}" font-size="${num(ribbonName.font)}" font-weight="600" fill="#FFF8EC">${escapeXml(ribbonName.text)}</text>`,
+    );
+  } else {
+    body.push(
+      `<circle cx="${cx}" cy="${cy}" r="${rootR}" fill="#2C3B45"/>`,
+      `<text x="${cx}" y="${cy - 10}" text-anchor="middle" font-family="${SERIF}" font-size="44" font-weight="600" fill="#FFF8EC">${escapeXml(initialsOf(data.focus))}</text>`,
+    );
+    const focusName = fitSingleLine(displayName(data.focus), 22, 12, 244);
+    body.push(
+      `<text x="${cx}" y="${cy + 30}" text-anchor="middle" font-family="${SERIF}" font-size="${num(focusName.font)}" font-weight="600" fill="#FFF8EC">${escapeXml(focusName.text)}</text>`,
+    );
+    const focusYears = fanYears(data.focus);
+    if (focusYears) {
+      body.push(
+        `<text x="${cx}" y="${cy + 54}" text-anchor="middle" font-family="${SANS}" font-size="13" font-weight="600" fill="rgba(255,248,236,0.82)">${escapeXml(focusYears)}</text>`,
+      );
+    }
+  }
+  body.push(
+    `<circle cx="${cx}" cy="${cy}" r="${rootR}" fill="none" stroke="${GOLD}" stroke-width="3.5"/>`,
+  );
+
+  if (depth === 0) {
+    for (let index = 0; index < 3; index += 1) {
+      const radius = 270 + index * 160;
+      body.push(
+        `<circle cx="${cx}" cy="${cy}" r="${radius}" fill="none" stroke="#DCCDBB" stroke-width="2" stroke-dasharray="8 10" stroke-linecap="round"/>`,
+      );
+    }
+    body.push(
+      `<text x="${cx}" y="${cy - 420}" text-anchor="middle" font-family="${SERIF}" font-size="28" font-weight="600" fill="${INK}">${escapeXml(t('fan.noneTitle'))}</text>`,
+      `<text x="${cx}" y="${cy - 388}" text-anchor="middle" font-family="${SANS}" font-size="16" font-weight="500" fill="${MUTED}">${escapeXml(t('fan.noneBody'))}</text>`,
+    );
+  }
+
+  // Header: eyebrow, title, project/depth summary, legend.
+  body.push(
+    `<text x="88" y="70" font-family="${SANS}" font-size="14" font-weight="800" letter-spacing="3.2" fill="#9A6B45">${escapeXml(t('fan.fullEyebrow'))}</text>`,
+  );
+  const legendX = W - 330;
+  const titleMaxWidth = legendX - 88 - 70;
+  const title = fitSingleLine(t('fan.title', { name: displayName(data.focus) }), 46, 29, titleMaxWidth);
+  body.push(
+    `<text x="88" y="124" font-family="${SERIF}" font-size="${num(title.font)}" font-weight="600" fill="${INK}">${escapeXml(title.text)}</text>`,
+  );
+  const generationLabel = tp('fan.generation', data.generations);
+  const ancestorLabel = tp('fan.ancestor', data.totalAncestors);
+  const summary =
+    data.generations === 0
+      ? t('fan.noAncestorsSubtitle', { project: data.projectName })
+      : t('fan.subtitle', { project: data.projectName, generations: generationLabel, ancestors: ancestorLabel });
+  const subtitle = fitSingleLine(summary, 16, 12, titleMaxWidth);
+  body.push(
+    `<text x="88" y="158" font-family="${SANS}" font-size="${num(subtitle.font)}" font-weight="500" fill="${MUTED}">${escapeXml(subtitle.text)}</text>`,
+  );
+  const legendItems = [
+    { color: '#A94E43', label: t('fan.legendMom'), dashed: false },
+    { color: '#396894', label: t('fan.legendDad'), dashed: false },
+    { color: '#EFE4D6', label: t('fan.legendNotRecorded'), dashed: true },
+  ];
+  legendItems.forEach((item, index) => {
+    const y = 88 + index * 34;
+    if (item.dashed) {
+      body.push(
+        `<rect x="${legendX}" y="${y - 13}" width="20" height="20" rx="4" fill="${item.color}" stroke="#B9A78F" stroke-width="1.5" stroke-dasharray="4 4"/>`,
+      );
+    } else {
+      body.push(
+        `<rect x="${legendX}" y="${y - 13}" width="20" height="20" rx="4" fill="${item.color}"/>`,
+      );
+    }
+    body.push(
+      `<text x="${legendX + 30}" y="${y + 2}" font-family="${SANS}" font-size="15" font-weight="700" fill="#4C4339">${escapeXml(item.label)}</text>`,
+    );
+  });
+
+  // Footer.
+  body.push(
+    `<line x1="88" y1="${H - 64}" x2="${W - 88}" y2="${H - 64}" stroke="#E4D7C6" stroke-width="1.5"/>`,
+    `<text x="88" y="${H - 31}" font-family="${SANS}" font-size="13" font-weight="600" fill="#8B7E6F">Rootline · ${escapeXml(data.projectName)}</text>`,
+  );
+  const exportedAt = options.exportedAt ?? new Date();
+  body.push(
+    `<text x="${W - 88}" y="${H - 31}" text-anchor="end" font-family="${SANS}" font-size="13" font-weight="600" fill="#8B7E6F">${escapeXml(t('client.exportedOn', { date: formatLongDate(exportedAt) }))}</text>`,
+  );
+
+  const fontStyle = options.fontCss ? `<style>${options.fontCss}</style>` : '';
+  const svg = [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeXml(t('fan.fullAria', { name: displayName(data.focus) }))}">`,
+    `<defs>${fontStyle}${defs.join('')}</defs>`,
+    ...body,
+    '</svg>',
+  ].join('\n');
+  return { svg, width: W, height: H };
+}
+

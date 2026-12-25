@@ -40,7 +40,7 @@ const X_SOLVER_OUTER_ROUNDS = 5;
 /* ───────────────────────────── public layout types ─────────────────────────── */
 
 /** How the family tree is arranged. Only `generations` uses generation rows. */
-export type LayoutMode = 'generations' | 'compact' | 'center';
+export type LayoutMode = 'generations' | 'compact' | 'grid' | 'center';
 
 export interface LayoutModeOption {
   id: LayoutMode;
@@ -59,6 +59,12 @@ export const LAYOUT_MODES: readonly LayoutModeOption[] = [
     label: 'Compact families',
     description:
       'No generation rows: parents and their children are grouped into compact wrapped family tiles, then linked together.',
+  },
+  {
+    id: 'grid',
+    label: 'Family grid',
+    description:
+      'No generation rows: each couple’s children are packed into a neat square grid beneath them, so large families stay compact and close to their parents.',
   },
   {
     id: 'center',
@@ -1756,6 +1762,9 @@ const COMPACT_ROW_GAP = 104;
 const COMPACT_TARGET_ROW_WIDTH = 1200;
 const COMPACT_TILE_GAP_X = 112;
 const COMPACT_TILE_GAP_Y = 104;
+const GRID_CHILD_GAP = 64;
+const GRID_PARENT_CHILD_GAP = 132;
+const GRID_ROW_GAP = 104;
 const CENTER_BLOCK_GAP_X = 78;
 const CENTER_BLOCK_GAP_Y = 58;
 
@@ -1844,13 +1853,68 @@ function buildCompactTile(anchorId: string, leafChildIds: string[], ctx: Freefor
 }
 
 /**
+ * Family-grid tile: the same parent-over-children family cluster as compact mode, but the
+ * children are arranged in a near-square grid (columns = ceil(sqrt(n)), rows = ceil(n / columns))
+ * so a couple with many children stays broad and short instead of stretching horizontally.
+ */
+function buildGridTile(anchorId: string, leafChildIds: string[], ctx: FreeformContext): CompactTile {
+  const byOrder = (a: string, b: string): number => {
+    const ba = ctx.blocks.get(a) as Block;
+    const bb = ctx.blocks.get(b) as Block;
+    return ba.minOrder - bb.minOrder || a.localeCompare(b);
+  };
+  const parent = ctx.blocks.get(anchorId) as Block;
+  const children = [...leafChildIds].sort(byOrder);
+  const columns = children.length === 0 ? 0 : Math.ceil(Math.sqrt(children.length));
+  const rowCount = columns === 0 ? 0 : Math.ceil(children.length / columns);
+  const cellWidth = children.reduce(
+    (widest, id) => Math.max(widest, (ctx.blocks.get(id) as Block).width),
+    0,
+  );
+  const gridWidth =
+    columns > 0 ? columns * cellWidth + (columns - 1) * GRID_CHILD_GAP : 0;
+  const width = Math.max(parent.width, gridWidth);
+  const raw = new Map<string, Point>();
+  raw.set(anchorId, { x: 0, y: CARD_H / 2 });
+  let rowTop = CARD_H + GRID_PARENT_CHILD_GAP;
+  for (let row = 0; row < rowCount; row += 1) {
+    const ids = children.slice(row * columns, (row + 1) * columns);
+    const rowWidth =
+      ids.length * cellWidth + Math.max(0, ids.length - 1) * GRID_CHILD_GAP;
+    let cursor = -rowWidth / 2;
+    for (const id of ids) {
+      const block = ctx.blocks.get(id) as Block;
+      raw.set(id, { x: cursor + cellWidth / 2, y: rowTop + CARD_H / 2 });
+      cursor += cellWidth + GRID_CHILD_GAP;
+      void block;
+    }
+    rowTop += CARD_H + GRID_ROW_GAP;
+  }
+  const height = rowCount > 0 ? rowTop - GRID_ROW_GAP : CARD_H;
+  const local = new Map<string, Point>();
+  for (const [id, point] of raw) local.set(id, { x: point.x, y: point.y - height / 2 });
+  return {
+    id: `tile:${anchorId}`,
+    anchor: anchorId,
+    blocks: [anchorId, ...children],
+    width,
+    height,
+    local,
+  };
+}
+
+/**
  * Compact mode: each block that has children anchors a compact family tile containing itself
  * plus its childless child blocks wrapped in centred rows underneath. Adult children that have
  * children of their own anchor their own tile; links between tiles are the family connections.
  * Tiles are packed by a deterministic graph walk + nearest-free spiral search, so connected
  * families settle next to each other with empty connector channels around them.
  */
-function placeCompactBlocks(ctx: FreeformContext, childMap: Map<string, string[]>): Map<string, Point> {
+function placeCompactBlocks(
+  ctx: FreeformContext,
+  childMap: Map<string, string[]>,
+  tileStyle: 'compact' | 'grid' = 'compact',
+): Map<string, Point> {
   const sortedBlocks = [...ctx.blocks.values()].sort(
     (a, b) => a.minOrder - b.minOrder || a.id.localeCompare(b.id),
   );
@@ -1870,13 +1934,17 @@ function placeCompactBlocks(ctx: FreeformContext, childMap: Map<string, string[]
   const tiles: CompactTile[] = [];
   for (const block of sortedBlocks) {
     const hasChildren = (childMap.get(block.id)?.length ?? 0) > 0;
+    const makeTile = (anchorId: string, leafChildren: string[]): CompactTile =>
+      tileStyle === 'grid'
+        ? buildGridTile(anchorId, leafChildren, ctx)
+        : buildCompactTile(anchorId, leafChildren, ctx);
     if (hasChildren) {
       const leafChildren = sortedBlocks
         .filter((candidate) => leafOwner.get(candidate.id) === block.id)
         .map((candidate) => candidate.id);
-      tiles.push(buildCompactTile(block.id, leafChildren, ctx));
+      tiles.push(makeTile(block.id, leafChildren));
     } else if (!leafOwner.has(block.id)) {
-      tiles.push(buildCompactTile(block.id, [], ctx));
+      tiles.push(makeTile(block.id, []));
     }
   }
   const tileOfBlock = new Map<string, string>();
@@ -2629,7 +2697,12 @@ function finalizeFreeformLayout(ctx: FreeformContext, blockCenters: Map<string, 
 
 function buildFreeformLayout(ctx: FreeformContext, mode: Exclude<LayoutMode, 'generations'>): FamilyLayout {
   const childMap = buildChildBlocks(ctx);
-  const blockCenters = mode === 'compact' ? placeCompactBlocks(ctx, childMap) : placeCenteredBlocks(ctx);
+  const blockCenters =
+    mode === 'compact'
+      ? placeCompactBlocks(ctx, childMap, 'compact')
+      : mode === 'grid'
+        ? placeCompactBlocks(ctx, childMap, 'grid')
+        : placeCenteredBlocks(ctx);
   return finalizeFreeformLayout(ctx, blockCenters);
 }
 

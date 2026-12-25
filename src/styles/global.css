@@ -2289,6 +2289,7 @@ p {
 
 .export-view-tabs {
   display: inline-flex;
+  flex-wrap: wrap;
   align-self: flex-start;
   gap: 4px;
   padding: 4px;
@@ -3454,7 +3455,9 @@ p {
   z-index: 15;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
+  max-width: calc(100% - 32px);
   pointer-events: none;
 }
 
@@ -3537,7 +3540,8 @@ p {
   text-transform: uppercase;
 }
 
-.layout-mode-select {
+.layout-mode-select,
+.family-filter-select {
   appearance: none;
   -webkit-appearance: none;
   padding: 0 18px 0 0;
@@ -3556,6 +3560,22 @@ p {
   right: 9px;
   color: #8a7d6c;
   pointer-events: none;
+}
+
+.family-filter-picker.is-active {
+  border-color: #c49a5c;
+  background: #fff8eb;
+  box-shadow:
+    0 0 0 3px rgba(181, 133, 75, 0.14),
+    var(--shadow-sm);
+}
+
+.family-filter-picker.is-active .layout-mode-label {
+  color: #9a6b45;
+}
+
+.family-filter-select {
+  max-width: 132px;
 }
 
 .canvas-show-all {
@@ -4846,7 +4866,10 @@ p {
   .canvas-topbar {
     left: 10px;
     top: 10px;
+    right: 10px;
     gap: 8px;
+    flex-wrap: wrap;
+    max-width: calc(100% - 20px);
   }
 
   .canvas-legend {
@@ -4874,9 +4897,14 @@ p {
     display: none;
   }
 
-  .layout-mode-select {
+  .layout-mode-select,
+  .family-filter-select {
     max-width: 116px;
     font-size: 11.5px;
+  }
+
+  .family-filter-select {
+    max-width: 104px;
   }
 }
 

@@ -12,7 +12,7 @@ import {
   type RasterLimits,
 } from '../shared/exportPlan';
 import { renderExportSvg } from '../shared/render';
-import { renderFanChartSvg, type FanChartData } from '../shared/fanChart';
+import { renderFanChartSvg, renderFullFanChartSvg, type FanChartData } from '../shared/fanChart';
 import { buildTimeline, renderTimelineSvg } from '../shared/timeline';
 import { displayName } from '../shared/model';
 import { sanitizeFilename } from '../shared/dates';
@@ -367,6 +367,28 @@ export async function exportFanChart(
   const fontCss = await loadExportFontCss();
   options.onProgress?.(t('client.drawingFan'));
   const rendered = renderFanChartSvg(data, { fontCss, exportedAt });
+  return exportRenderedSheet(rendered, slug, data.projectName, settings, options, {
+    raster: t('client.renderingFan'),
+    poster: t('client.renderingFanPoster'),
+    failure: t('client.fanFailed'),
+  });
+}
+
+/**
+ * Render the full-circle ancestor fan (Mom upper half, Dad lower half) as PNG, single-page PDF
+ * or SVG. It keeps its own header, side captions, legend and footer.
+ */
+export async function exportFullFanChart(
+  data: FanChartData,
+  settings: ExportSettings,
+  options: ExportTaskOptions = {},
+): Promise<ExportResult> {
+  const slug = `${sanitizeFilename(data.projectName)}-ancestor-circle-${sanitizeFilename(displayName(data.focus))}`;
+  const exportedAt = options.exportedAt ?? new Date();
+  options.onProgress?.(t('client.preparingFonts'));
+  const fontCss = await loadExportFontCss();
+  options.onProgress?.(t('client.drawingFan'));
+  const rendered = renderFullFanChartSvg(data, { fontCss, exportedAt });
   return exportRenderedSheet(rendered, slug, data.projectName, settings, options, {
     raster: t('client.renderingFan'),
     poster: t('client.renderingFanPoster'),

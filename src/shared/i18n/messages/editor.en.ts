@@ -128,6 +128,12 @@ const editor = {
   'editor.layoutCenter': 'Centered tree',
   'editor.layoutCenterDesc':
     'No generation rows: the whole family is packed as one compact tree centred in the middle.',
+  'editor.layoutGrid': 'Family grid',
+  'editor.layoutGridDesc': 'No generation rows: each couple’s children are packed into a neat square grid beneath them, so large families stay compact and close to their parents.',
+  'editor.familyFilter': 'Family name',
+  'editor.familyFilterHint': 'Show only people with one family name — spouses with another surname are hidden too',
+  'editor.familyFilterAria': 'Filter tree by family name',
+  'editor.allFamilyNames': 'All family names',
   'editor.showAllTitle': 'Show every folded branch again',
   'editor.showAllAria_one': 'Show all folded branches ({count} hidden) on this tree',
   'editor.showAllAria_other': 'Show all folded branches ({count} hidden) on this tree',

@@ -4,8 +4,11 @@ import {
   FAN_CHART_HEIGHT,
   FAN_CHART_WIDTH,
   FAN_MAX_GENERATIONS,
+  FULL_FAN_CHART_HEIGHT,
+  FULL_FAN_CHART_WIDTH,
   buildAncestorFan,
   renderFanChartSvg,
+  renderFullFanChartSvg,
 } from '../../src/shared/fanChart';
 import { addChild, addStandalonePerson, createEmptyProject, linkChild, linkPartner } from '../../src/shared/ops';
 import type { FamilyProject } from '../../src/shared/types';
@@ -318,5 +321,77 @@ describe('ancestor fan chart labels on thin outer wedges', () => {
     expect(svg).toContain('Petr Novák');
     expect(svg).toContain('Elena Marchetti');
     expect(svg).toContain('Giuseppe Marchetti');
+  });
+
+  it('renders the full-circle fan with Mom in the upper half and Dad in the lower half', () => {
+    const demo = createDemoProject();
+    const fan = buildAncestorFan(demo, 'demo_luca');
+    const rendered = renderFullFanChartSvg(fan, { exportedAt: FIXED_DATE });
+    expect(rendered.width).toBe(FULL_FAN_CHART_WIDTH);
+    expect(rendered.height).toBe(FULL_FAN_CHART_HEIGHT);
+    expect(rendered.svg).toContain(`viewBox="0 0 ${FULL_FAN_CHART_WIDTH} ${FULL_FAN_CHART_HEIGHT}"`);
+    expect(rendered.svg).toContain('FULL-CIRCLE ANCESTOR FAN');
+    expect(rendered.svg).toContain('Ancestors of Luca Novák');
+    expect(rendered.svg).toContain('MOM’S SIDE · UPPER HALF');
+    expect(rendered.svg).toContain('DAD’S SIDE · LOWER HALF');
+    expect(rendered.svg).toContain('Full-circle ancestor fan chart for Luca Novák');
+    expect(rendered.svg).toContain('Petr Novák');
+    expect(rendered.svg).toContain('Elena Marchetti');
+    expect(rendered.svg).toContain('Jiří Novák');
+    expect(rendered.svg).toContain('Giuseppe Marchetti');
+    expect(rendered.svg).not.toMatch(/NaN|undefined|Infinity/);
+
+    const labelY = (key: string): number => {
+      const start = rendered.svg.indexOf(`data-fan-label="${key}"`);
+      expect(start).toBeGreaterThanOrEqual(0);
+      const match = /<text x="([\d.-]+)" y="([\d.-]+)"/.exec(rendered.svg.slice(start, start + 700));
+      expect(match).not.toBeNull();
+      return Number((match as RegExpExecArray)[2]);
+    };
+    const cy = 1120;
+    // Generation 1: slot 0 is Dad (lower half), slot 1 is Mom (upper half).
+    expect(labelY('1-0')).toBeGreaterThan(cy);
+    expect(labelY('1-1')).toBeLessThan(cy);
+    // Generation 2: slots 0/1 are Dad's parents (lower), slots 2/3 are Mom's parents (upper).
+    expect(labelY('2-0')).toBeGreaterThan(cy);
+    expect(labelY('2-1')).toBeGreaterThan(cy);
+    expect(labelY('2-2')).toBeLessThan(cy);
+    expect(labelY('2-3')).toBeLessThan(cy);
+    // Left-to-right order within each half: the father's father is to the left of the father's mother.
+    const textX = (key: string): number => {
+      const start = rendered.svg.indexOf(`data-fan-label="${key}"`);
+      const match = /<text x="([\d.-]+)" y="([\d.-]+)"/.exec(rendered.svg.slice(start, start + 700));
+      return Number((match as RegExpExecArray)[1]);
+    };
+    expect(textX('2-0')).toBeLessThan(textX('2-1'));
+    expect(textX('2-2')).toBeLessThan(textX('2-3'));
+
+    // Half the canvas is used by each side, and the other side continues referencing the same slots.
+    const partial = buildAncestorFan(demo, 'demo_matteo');
+    const partialSvg = renderFullFanChartSvg(partial, { exportedAt: FIXED_DATE }).svg;
+    expect((partialSvg.match(/stroke-dasharray="7 7"/g) ?? []).length).toBe(2);
+    const noParents = renderFullFanChartSvg(buildAncestorFan(demo, 'demo_giuseppe'), {
+      exportedAt: FIXED_DATE,
+    }).svg;
+    expect(noParents).toContain('No recorded parents yet');
+    expect(noParents).not.toContain('MOM’S SIDE · UPPER HALF');
+    expect(renderFullFanChartSvg(fan, { exportedAt: FIXED_DATE }).svg).toBe(rendered.svg);
+  });
+
+  it('embeds portraits and escapes names in the full-circle fan too', () => {
+    const demo = structuredClone(createDemoProject());
+    const giuseppe = demo.people.find((person) => person.id === 'demo_giuseppe');
+    const luca = demo.people.find((person) => person.id === 'demo_luca');
+    if (giuseppe) giuseppe.photo = PHOTO;
+    if (luca) {
+      luca.photo = PHOTO;
+      luca.givenName = '<Luca & "Co">';
+    }
+    const svg = renderFullFanChartSvg(buildAncestorFan(demo, 'demo_luca'), { exportedAt: FIXED_DATE }).svg;
+    expect(svg).toContain('full-fan-root-photo');
+    expect(svg).toContain('full-fan-photo-2-2');
+    expect((svg.match(/<image /g) ?? []).length).toBeGreaterThanOrEqual(2);
+    expect(svg).toContain('&lt;Luca &amp; &quot;Co&quot;&gt;');
+    expect(svg).not.toContain('<Luca & "Co">');
   });
 });

@@ -450,7 +450,7 @@ test('selects a relationship link, highlights its whole path, and clears it agai
   await expect(page.locator(`.rl-node--selected[data-person-id="${visiblePersonId}"]`)).toHaveCount(1);
 });
 
-test('switches between generations, compact families and centered tree layouts, and remembers the mode', async ({ page, request }) => {
+test('switches between generations, compact families, family grid and centered tree layouts, and remembers the mode', async ({ page, request }) => {
   const name = uniqueName('E2E Modes');
   const project = await apiCreate(request, { template: 'demo', name });
   await page.goto(`/project/${project.id}`, { waitUntil: 'networkidle' });
@@ -467,15 +467,25 @@ test('switches between generations, compact families and centered tree layouts, 
   await expect(select).toHaveValue('compact');
   await expect.poll(readTransform).not.toBe(generationTransform);
   await expect(page.locator('.rl-node')).toHaveCount(35);
-  const compactTransform = await readTransform();
   // The editor reports the real generation count even though compact mode has no row bands.
+  await expect(page.locator('.canvas-stats')).toContainText('4');
+  await expect(page.locator('.canvas-stats')).toContainText('generations');
+
+  // The demo families have at most two children, so its grid tiles match compact tiles; grid
+  // geometry with larger families is covered by the unit layout suite. Switching still applies
+  // cleanly and keeps every card and the real generation count.
+  await select.selectOption('grid');
+  await expect(select).toHaveValue('grid');
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+  const gridTransform = await readTransform();
   await expect(page.locator('.canvas-stats')).toContainText('4');
   await expect(page.locator('.canvas-stats')).toContainText('generations');
 
   await select.selectOption('center');
   await expect(select).toHaveValue('center');
-  await expect.poll(readTransform).not.toBe(compactTransform);
+  await expect.poll(readTransform).not.toBe(gridTransform);
   await expect(page.locator('.rl-node')).toHaveCount(35);
+  await expect.poll(readTransform).not.toBe(generationTransform);
   const centerTransform = await readTransform();
 
   // The chosen mode is remembered after a reload.
@@ -487,6 +497,50 @@ test('switches between generations, compact families and centered tree layouts, 
   await page.locator('.layout-mode-select').selectOption('generations');
   await expect(page.locator('.layout-mode-select')).toHaveValue('generations');
   await expect.poll(readTransform).toBe(generationTransform);
+});
+
+test('filters the tree by family name, hides other-surname spouses, and restores the full tree', async ({ page, request }) => {
+  const name = uniqueName('E2E Family Filter');
+  const project = await apiCreate(request, { template: 'demo', name });
+  await page.goto(`/project/${project.id}`, { waitUntil: 'networkidle' });
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+
+  const filter = page.locator('[data-testid="family-filter-select"]');
+  await expect(filter).toBeVisible();
+  await expect(filter).toHaveValue('');
+  const options = await filter.locator('option').allInnerTexts();
+  expect(options).toContain('Marchetti');
+  expect(options).toContain('Novák');
+  expect(options[0]).toContain('All family names');
+
+  const expectedMarchetti = project.people.filter((person) => person.familyName === 'Marchetti');
+  expect(expectedMarchetti.length).toBeGreaterThan(2);
+  expect(expectedMarchetti.length).toBeLessThan(35);
+  await filter.selectOption('Marchetti');
+  await expect(page.locator('.rl-node')).toHaveCount(expectedMarchetti.length);
+  await expect(page.locator('.canvas-stats')).toContainText(String(expectedMarchetti.length));
+  const texts = await page.locator('.rl-node').allTextContents();
+  const joined = texts.join(' ');
+  expect(joined).toContain('MARCHETTI');
+  expect(joined).not.toContain('NOVÁK');
+  expect(joined).not.toContain('LAURENT');
+  expect(joined).toContain('Elena');
+  expect(joined).not.toContain('Petr');
+
+  // Filtering never changes the saved project; clearing restores every card.
+  const serverProject = await apiGetProject(request, project.id);
+  expect(serverProject.people).toHaveLength(35);
+  expect(serverProject.revision).toBe(project.revision);
+  await filter.selectOption('');
+  await expect(page.locator('.rl-node')).toHaveCount(35);
+  await expect(page.locator('.rl-node').filter({ hasText: 'Petr' })).toHaveCount(1);
+
+  // A surname shared by only a few people also works (e.g. Laurent -> Sophie only).
+  await filter.selectOption('Laurent');
+  await expect(page.locator('.rl-node')).toHaveCount(1);
+  await expect(page.locator('.rl-node')).toContainText('Sophie');
+  await filter.selectOption('');
+  await expect(page.locator('.rl-node')).toHaveCount(35);
 });
 
 test('exports an ancestor fan chart for any chosen person as a PNG or SVG keepsake', async ({ page, request }, testInfo) => {
@@ -558,6 +612,28 @@ test('exports an ancestor fan chart for any chosen person as a PNG or SVG keepsa
   expect(svgText).toContain('Petr Novák');
   expect(svgText).toContain('Jiří Novák');
   expect(svgText).toContain('Dad’s side');
+
+  // Full-circle variant: Mom upper half, Dad lower half.
+  await page.locator('.topbar-export').click();
+  await expect(page.locator('.export-modal')).toBeVisible();
+  await page.locator('[data-testid="export-view-fullfan"]').click();
+  await expect(page.locator('.export-modal')).toContainText('Export a full-circle ancestor fan');
+  await expect(page.locator('[data-testid="export-view-fullfan"]')).toHaveAttribute('aria-selected', 'true');
+  await page.locator('.format-card[data-format="png"]').click();
+  const circleInput = page.locator('[data-testid="fan-person-input"]');
+  await circleInput.fill('Luca');
+  await page.locator('[data-testid="fan-person-option-demo_luca"]').click();
+  await expect(page.locator('[data-testid="metric-png"]')).toContainText('4,800 × 4,400 px');
+  const circleDownload = page.waitForEvent('download', { timeout: 60_000 });
+  await page.locator('[data-testid="export-submit"]').click();
+  const circle = await circleDownload;
+  const circleBuffer = fs.readFileSync((await circle.path()) as string);
+  await expect(page.locator('.export-modal')).toHaveCount(0, { timeout: 15_000 });
+  expect(circle.suggestedFilename()).toMatch(/-ancestor-circle-.*\.png$/);
+  expect(circleBuffer.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  expect(circleBuffer.readUInt32BE(16)).toBe(4800);
+  expect(circleBuffer.readUInt32BE(20)).toBe(4400);
+  expect(circleBuffer.length).toBeGreaterThan(80_000);
 });
 
 test('exports a print-ready PNG, a one-page PDF poster and an SVG vector file', async ({ page, request }, testInfo) => {

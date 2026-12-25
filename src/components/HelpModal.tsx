@@ -24,6 +24,11 @@ const TIPS: Array<{ icon: IconName; titleKey: MessageKey; bodyKey: MessageKey }>
     bodyKey: 'help.tipArrangementsBody',
   },
   {
+    icon: 'search',
+    titleKey: 'help.tipFilterTitle',
+    bodyKey: 'help.tipFilterBody',
+  },
+  {
     icon: 'eye',
     titleKey: 'help.tipFoldTitle',
     bodyKey: 'help.tipFoldBody',

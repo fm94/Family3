@@ -18,6 +18,7 @@ import {
   type LayoutMode,
 } from '../shared/layout';
 import { renderTreeSvg } from '../shared/render';
+import { familyNames, filterByFamilyName } from '../shared/filter';
 import {
   collapsedKeysHiding,
   expandFamilies,
@@ -67,12 +68,14 @@ const PANEL_INSET = 418;
 const LAYOUT_LABEL_KEYS = {
   generations: 'editor.layoutGenerations',
   compact: 'editor.layoutCompact',
+  grid: 'editor.layoutGrid',
   center: 'editor.layoutCenter',
 } as const;
 
 const LAYOUT_DESC_KEYS = {
   generations: 'editor.layoutGenerationsDesc',
   compact: 'editor.layoutCompactDesc',
+  grid: 'editor.layoutGridDesc',
   center: 'editor.layoutCenterDesc',
 } as const;
 
@@ -291,20 +294,31 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
 
   const [layoutMode, setLayoutMode] = useState<LayoutMode>(readStoredLayoutMode);
   const activeLayoutMode = LAYOUT_MODES.find((option) => option.id === layoutMode) ?? LAYOUT_MODES[0];
+  const [familyFilter, setFamilyFilter] = useState<string>('');
+  const familyNameOptions = useMemo(() => familyNames(project), [project]);
 
   /* Layout only depends on family topology and the chosen arrangement mode, so typing names
      never re-runs it. Folded families are cut out of the project the diagram is built from, so
-     the remaining families close up and the whole tree is laid out again. */
+     the remaining families close up and the whole tree is laid out again. A family-name filter
+     is a view-only projection: only matching people remain, spouses with another surname are
+     removed with their unions, and folding is bypassed so every matching member is shown. */
   const foldedSignature = (project.collapsedFamilies ?? []).join('|');
-  const viewProject = useMemo(() => visibleProject(project), [project, foldedSignature]);
+  const unfoldedProject = useMemo(() => visibleProject(project), [project, foldedSignature]);
+  const viewProject = useMemo(
+    () => (familyFilter ? filterByFamilyName(project, familyFilter) : unfoldedProject),
+    [project, unfoldedProject, familyFilter],
+  );
   const viewTopologyKey = layoutTopologyKey(viewProject);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const layout: FamilyLayout = useMemo(
     () => buildLayout(viewProject, layoutMode),
-    [viewTopologyKey, foldedSignature, layoutMode],
+    [viewTopologyKey, foldedSignature, layoutMode, familyFilter],
   );
-  const toggles = useMemo(() => familyToggles(project, layout), [project, layout, foldedSignature]);
-  const hiddenCount = project.people.length - viewProject.people.length;
+  const toggles = useMemo(
+    () => (familyFilter ? [] : familyToggles(project, layout)),
+    [project, layout, foldedSignature, familyFilter],
+  );
+  const hiddenCount = project.people.length - unfoldedProject.people.length;
   const svg = useMemo(
     () =>
       layout.empty
@@ -313,7 +327,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
             interactive: true,
             selectedId,
             selectedUnionId,
-            familyToggles: toggles,
+            familyToggles: familyFilter ? [] : toggles,
           }),
     [viewProject, layout, selectedId, selectedUnionId, toggles],
   );
@@ -383,6 +397,31 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
     }, 55);
     return () => window.clearTimeout(timer);
   }, [layoutMode, isDesktop]);
+
+  /* Clear stale selections and fit the filtered structure after changing the family-name view. */
+  const lastFamilyFilterRef = useRef(familyFilter);
+  useEffect(() => {
+    if (lastFamilyFilterRef.current === familyFilter) return;
+    lastFamilyFilterRef.current = familyFilter;
+    setMenu(null);
+    setSelectedId(null);
+    setSelectedUnionId(null);
+    setSearchOpen(false);
+    const timer = window.setTimeout(() => {
+      treeRef.current?.fit({ rightInset: 0, animate: true, minZoom: 0 });
+    }, 55);
+    return () => window.clearTimeout(timer);
+  }, [familyFilter]);
+
+  /* Keep the active family filter valid if that family name disappears after a rename. */
+  useEffect(() => {
+    if (familyFilter && !familyNameOptions.includes(familyFilter)) {
+      const match = familyNameOptions.find(
+        (name) => name.toLocaleLowerCase() === familyFilter.toLocaleLowerCase(),
+      );
+      setFamilyFilter(match ?? '');
+    }
+  }, [familyFilter, familyNameOptions]);
 
   /* Folding or unfolding a branch regenerates the tree — bring the new arrangement into view. */
   const lastFoldedSignatureRef = useRef(foldedSignature);
@@ -976,7 +1015,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
 
         <div className="topbar-right">
           <div className="topbar-search">
-            <SearchBox project={project} onPick={handleSearchPick} />
+            <SearchBox project={familyFilter ? viewProject : project} onPick={handleSearchPick} />
           </div>
           <button
             type="button"
@@ -1033,7 +1072,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
       <div className="editor-body">
         <TreeCanvas
           ref={treeRef}
-          project={project}
+          project={familyFilter ? viewProject : project}
           layout={layout}
           svg={svg}
           selectedId={selectedId}
@@ -1093,7 +1132,28 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
                 </select>
                 <Icon name="chevronDown" size={14} />
               </label>
-              {hiddenCount > 0 && (
+              <label
+                className={`layout-mode-picker family-filter-picker ${familyFilter ? 'is-active' : ''}`}
+                title={t('editor.familyFilterHint')}
+              >
+                <span className="layout-mode-label">{t('editor.familyFilter')}</span>
+                <select
+                  className="family-filter-select"
+                  aria-label={t('editor.familyFilterAria')}
+                  data-testid="family-filter-select"
+                  value={familyFilter}
+                  onChange={(event) => setFamilyFilter(event.target.value)}
+                >
+                  <option value="">{t('editor.allFamilyNames')}</option>
+                  {familyNameOptions.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+                <Icon name="chevronDown" size={14} />
+              </label>
+              {hiddenCount > 0 && !familyFilter && (
                 <button
                   type="button"
                   className="canvas-show-all"
@@ -1271,7 +1331,7 @@ function Editor({ initialProject }: { initialProject: FamilyProject }) {
               aria-label={t('editor.findSomeone')}
             >
               <SearchBox
-                project={project}
+                project={familyFilter ? viewProject : project}
                 autoFocus
                 onPick={handleSearchPick}
                 onClose={() => setSearchOpen(false)}

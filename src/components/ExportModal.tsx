@@ -10,12 +10,15 @@ import {
   downloadBlob,
   exportFamilyTree,
   exportFanChart,
+  exportFullFanChart,
   exportTimeline,
   type ExportResult,
 } from '../lib/exportClient';
 import {
   FAN_CHART_HEIGHT,
   FAN_CHART_WIDTH,
+  FULL_FAN_CHART_HEIGHT,
+  FULL_FAN_CHART_WIDTH,
   buildAncestorFan,
   type FanGenerationsOption,
 } from '../shared/fanChart';
@@ -55,7 +58,7 @@ const SCALES: Array<{ value: number; label: string; hintKey: MessageKey }> = [
 
 export function ExportModal({ project, layout, initialFanPersonId, onClose, onExported }: ExportModalProps) {
   const { t, tp } = useI18n();
-  const [view, setView] = useState<'tree' | 'fan' | 'timeline'>('tree');
+  const [view, setView] = useState<'tree' | 'fan' | 'fullfan' | 'timeline'>('tree');
   const [format, setFormat] = useState<ExportFormat>('png');
   const [scale, setScale] = useState(2);
   const [includeChrome, setIncludeChrome] = useState(true);
@@ -91,6 +94,14 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
       svg: computeExportPlan(fanLayout, { format: 'svg', scale: 1, includeChrome: false }, limits),
     };
   }, [scale, limits]);
+  const fullFanPlans = useMemo(() => {
+    const fullFanLayout = { width: FULL_FAN_CHART_WIDTH, height: FULL_FAN_CHART_HEIGHT };
+    return {
+      png: computeExportPlan(fullFanLayout, { format: 'png', scale, includeChrome: false }, limits),
+      pdf: computeExportPlan(fullFanLayout, { format: 'pdf', scale, includeChrome: false }, limits),
+      svg: computeExportPlan(fullFanLayout, { format: 'svg', scale: 1, includeChrome: false }, limits),
+    };
+  }, [scale, limits]);
   const timelineData = useMemo(() => buildTimeline(project), [project]);
   const timelinePlans = useMemo(() => {
     const timelineLayout = { width: TIMELINE_WIDTH, height: timelineHeight(timelineData.entries.length) };
@@ -100,7 +111,14 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
       svg: computeExportPlan(timelineLayout, { format: 'svg', scale: 1, includeChrome: false }, limits),
     };
   }, [timelineData.entries.length, scale, limits]);
-  const plans = view === 'fan' ? fanPlans : view === 'timeline' ? timelinePlans : treePlans;
+  const plans =
+    view === 'fan'
+      ? fanPlans
+      : view === 'fullfan'
+        ? fullFanPlans
+        : view === 'timeline'
+          ? timelinePlans
+          : treePlans;
   const plan = plans[format];
 
   const focusPerson = useMemo(
@@ -129,7 +147,11 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
     return [...matches].sort((a, b) => displayName(a).localeCompare(displayName(b))).slice(0, 60);
   }, [project.people, personQuery]);
   const canExport =
-    view === 'fan' ? fanData !== null : view === 'timeline' ? timelineData.entries.length > 0 : !layout.empty;
+    view === 'fan' || view === 'fullfan'
+      ? fanData !== null
+      : view === 'timeline'
+        ? timelineData.entries.length > 0
+        : !layout.empty;
 
   const choosePerson = (person: Person): void => {
     setFocusPersonId(person.id);
@@ -164,13 +186,20 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
     setError(null);
     setProgress(t('export.preparing'));
     try {
-      if (view === 'fan') {
+      if (view === 'fan' || view === 'fullfan') {
         if (!fanData) throw new Error(t('export.needPerson'));
-        const result = await exportFanChart(
-          fanData,
-          { format, scale, includeChrome: false },
-          { onProgress: setProgress },
-        );
+        const result =
+          view === 'fullfan'
+            ? await exportFullFanChart(
+                fanData,
+                { format, scale, includeChrome: false },
+                { onProgress: setProgress },
+              )
+            : await exportFanChart(
+                fanData,
+                { format, scale, includeChrome: false },
+                { onProgress: setProgress },
+              );
         downloadBlob(result.blob, result.filename);
         onExported(result);
         return;
@@ -203,26 +232,40 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
   const exportLabel =
     view === 'fan'
       ? t('export.buttonFan', { format: formatName })
-      : view === 'timeline'
-        ? t('export.buttonTimeline', { format: formatName })
-        : t('export.buttonTree', { format: formatName });
+      : view === 'fullfan'
+        ? t('export.buttonFullFan', { format: formatName })
+        : view === 'timeline'
+          ? t('export.buttonTimeline', { format: formatName })
+          : t('export.buttonTree', { format: formatName });
 
   return (
     <Modal
       title={
         view === 'fan'
           ? t('export.titleFan')
-          : view === 'timeline'
-            ? t('export.titleTimeline')
-            : t('export.titleTree')
+          : view === 'fullfan'
+            ? t('export.titleFullFan')
+            : view === 'timeline'
+              ? t('export.titleTimeline')
+              : t('export.titleTree')
       }
-      eyebrow={view === 'fan' ? t('export.eyebrowFan') : view === 'timeline' ? t('export.eyebrowTimeline') : t('export.eyebrowTree')}
+      eyebrow={
+        view === 'fan'
+          ? t('export.eyebrowFan')
+          : view === 'fullfan'
+            ? t('export.eyebrowFullFan')
+            : view === 'timeline'
+              ? t('export.eyebrowTimeline')
+              : t('export.eyebrowTree')
+      }
       subtitle={
         view === 'fan'
           ? t('export.subtitleFan')
-          : view === 'timeline'
-            ? t('export.subtitleTimeline')
-            : t('export.subtitleTree')
+          : view === 'fullfan'
+            ? t('export.subtitleFullFan')
+            : view === 'timeline'
+              ? t('export.subtitleTimeline')
+              : t('export.subtitleTree')
       }
       onClose={onClose}
       size="lg"
@@ -264,6 +307,21 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
           <button
             type="button"
             role="tab"
+            aria-selected={view === 'fullfan'}
+            className={`export-view-tab ${view === 'fullfan' ? 'is-active' : ''}`}
+            data-testid="export-view-fullfan"
+            onClick={() => {
+              setView('fullfan');
+              setError(null);
+            }}
+            disabled={busy}
+          >
+            <Icon name="refresh" size={16} />
+            {t('export.tabFullFan')}
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={view === 'timeline'}
             className={`export-view-tab ${view === 'timeline' ? 'is-active' : ''}`}
             data-testid="export-view-timeline"
@@ -299,7 +357,7 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
           </fieldset>
         )}
 
-        {view === 'fan' && (
+        {(view === 'fan' || view === 'fullfan') && (
           <fieldset className="export-fieldset fan-export-fieldset">
             <legend className="field-label">{t('export.fanPersonCentre')}</legend>
             <div className="fan-picker">
@@ -535,17 +593,23 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
               : format === 'svg'
                 ? t('export.fanNoteSvg')
                 : t('export.fanNotePng')
-            : view === 'timeline'
+            : view === 'fullfan'
               ? format === 'pdf'
-                ? t('export.timelineNotePdf')
+                ? t('export.fullFanNotePdf')
                 : format === 'svg'
-                  ? t('export.timelineNoteSvg')
-                  : t('export.timelineNotePng')
-              : format === 'pdf'
-                ? t('export.treeNotePdf')
-                : format === 'svg'
-                  ? t('export.treeNoteSvg')
-                  : t('export.treeNotePng')}
+                  ? t('export.fullFanNoteSvg')
+                  : t('export.fullFanNotePng')
+              : view === 'timeline'
+                ? format === 'pdf'
+                  ? t('export.timelineNotePdf')
+                  : format === 'svg'
+                    ? t('export.timelineNoteSvg')
+                    : t('export.timelineNotePng')
+                : format === 'pdf'
+                  ? t('export.treeNotePdf')
+                  : format === 'svg'
+                    ? t('export.treeNoteSvg')
+                    : t('export.treeNotePng')}
         </p>
 
         {busy && (

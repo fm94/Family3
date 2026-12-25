@@ -287,7 +287,7 @@ function fullCheck(project: FamilyProject): FamilyLayout {
   return layout;
 }
 
-function freeformCheck(project: FamilyProject, mode: 'compact' | 'center'): FamilyLayout {
+function freeformCheck(project: FamilyProject, mode: 'compact' | 'grid' | 'center'): FamilyLayout {
   const layout = buildLayout(project, mode);
   expect(layout.rows).toHaveLength(0);
   expectNoCardOverlap(layout);
@@ -982,11 +982,11 @@ describe('readable generation-row layout', () => {
 });
 
 describe('layout stability and edge cases', () => {
-  it('offers three deterministic arrangement modes with valid non-overlapping layouts', () => {
+  it('offers four deterministic arrangement modes with valid non-overlapping layouts', () => {
     const demo = createDemoProject();
     const generations = buildLayout(demo);
     expect(generations.rows).toHaveLength(4);
-    for (const mode of ['compact', 'center'] as const) {
+    for (const mode of ['compact', 'grid', 'center'] as const) {
       const first = freeformCheck(demo, mode);
       const second = buildLayout(demo, mode);
       expect(first.people.size).toBe(35);
@@ -1004,6 +1004,64 @@ describe('layout stability and edge cases', () => {
       expect(first.height).toBeGreaterThan(generations.height);
       const distinctRowYs = new Set([...first.people.values()].map((card) => Math.round(card.y)));
       expect(distinctRowYs.size).toBeGreaterThan(4);
+    }
+  });
+
+  it('packs a couple’s children into a near-square grid beneath them in grid mode', () => {
+    const cases: Array<{ kids: number; columns: number; rows: number }> = [
+      { kids: 1, columns: 1, rows: 1 },
+      { kids: 2, columns: 2, rows: 1 },
+      { kids: 4, columns: 2, rows: 2 },
+      { kids: 6, columns: 3, rows: 2 },
+      { kids: 9, columns: 3, rows: 3 },
+    ];
+    for (const expected of cases) {
+      let project = createEmptyProject(`Grid family ${expected.kids}`);
+      const parentA = addStandalonePerson(project, { givenName: 'GridParentA', gender: 'male' });
+      project = parentA.project;
+      const parentB = addPartner(project, parentA.personId, { givenName: 'GridParentB', gender: 'female' });
+      project = parentB.project;
+      const kids = addChildren(
+        project,
+        parentA.personId,
+        parentB.personId,
+        Array.from({ length: expected.kids }, (_, index) => ({
+          givenName: `GridKid${index + 1}`,
+          gender: index % 2 === 0 ? ('female' as const) : ('male' as const),
+        })),
+      );
+      project = kids.project;
+      const layout = freeformCheck(project, 'grid');
+      const parentA2 = layout.people.get(parentA.personId) as LayoutPerson;
+      const parentB2 = layout.people.get(parentB.personId) as LayoutPerson;
+      const parentCenter = (parentA2.centerX + parentB2.centerX) / 2;
+      const childCards = kids.personIds.map((id) => layout.people.get(id) as LayoutPerson);
+      const rows = new Map<number, LayoutPerson[]>();
+      for (const card of childCards) {
+        expect(card.centerY).toBeGreaterThan(parentA2.centerY + CARD_H);
+        const key = Math.round(card.centerY);
+        const row = rows.get(key) ?? [];
+        row.push(card);
+        rows.set(key, row);
+      }
+      expect(rows.size).toBe(expected.rows);
+      const rowList = [...rows.entries()].sort((a, b) => a[0] - b[0]).map(([, row]) => row.sort((a, b) => a.centerX - b.centerX));
+      expect(Math.max(...rowList.map((row) => row.length))).toBe(expected.columns);
+      // Every row is centred under the parents and columns line up.
+      for (const row of rowList) {
+        const rowMid = ((row[0] as LayoutPerson).centerX + (row[row.length - 1] as LayoutPerson).centerX) / 2;
+        expect(Math.abs(rowMid - parentCenter)).toBeLessThan(0.6);
+      }
+      const firstRowX = rowList[0]?.map((card) => Math.round(card.centerX)) ?? [];
+      const everyRowUsesSameColumns = rowList.every((row) =>
+        row.every((card) => firstRowX.some((x) => Math.abs(x - card.centerX) < 0.6)),
+      );
+      expect(everyRowUsesSameColumns).toBe(true);
+      // A wide family stays much narrower than one flat generation strip would be.
+      if (expected.kids >= 6) {
+        const wide = buildLayout(project, 'generations');
+        expect(layout.width).toBeLessThan(wide.width);
+      }
     }
   });
 
@@ -1183,7 +1241,7 @@ describe('unions recorded more than once for the same couple', () => {
     const valid = checked.project;
     expect(valid.unions).toHaveLength(3);
 
-    for (const mode of ['generations', 'compact', 'center'] as const) {
+    for (const mode of ['generations', 'compact', 'grid', 'center'] as const) {
       const layout = mode === 'generations' ? fullCheck(valid) : freeformCheck(valid, mode);
       const coupleUnions = layout.unions.filter(
         (u) => u.partners.includes(dad.personId) && u.partners.includes(mum.personId),

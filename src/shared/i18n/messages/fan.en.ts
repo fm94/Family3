@@ -16,5 +16,9 @@ const fan = {
   'fan.noneBody': 'Add parents to this person in the tree and they will appear around this fan.',
   'fan.bornWordMale': 'born {year}',
   'fan.bornWordFemale': 'born {year}',
+  'fan.fullEyebrow': 'FULL-CIRCLE ANCESTOR FAN',
+  'fan.fullAria': 'Full-circle ancestor fan chart for {name}',
+  'fan.fullSideMom': 'MOM’S SIDE · UPPER HALF',
+  'fan.fullSideDad': 'DAD’S SIDE · LOWER HALF',
 } as const;
 export default fan;
