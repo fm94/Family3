@@ -405,3 +405,57 @@ describe('ancestor fan chart labels on thin outer wedges', () => {
     expect(svg).not.toContain('<Luca & "Co">');
   });
 });
+
+describe('full-circle ancestor fan labels on deep rings', () => {
+  it('flips labels to radial from the sixth generation on so names never wrap', () => {
+    const { project, rootId } = deepChain(6, {
+      6: { given: 'Bartholomew', family: 'LongSurname' },
+    });
+    const fan = buildAncestorFan(project, rootId);
+    expect(fan.generations).toBe(6);
+    const svg = renderFullFanChartSvg(fan, { exportedAt: FIXED_DATE }).svg;
+    expect(svg).not.toMatch(/NaN|undefined|Infinity/);
+    // Generations 1-5 keep their curved tangential labels.
+    for (let generation = 1; generation <= 5; generation += 1) {
+      const groups = svg.match(new RegExp(`data-fan-label="${generation}-\\d+"`, 'g')) ?? [];
+      expect(groups, `generation ${generation} has one known ancestor`).toHaveLength(1);
+      expect(svg).toMatch(new RegExp(`data-fan-label="${generation}-\\d+"[^>]*data-fan-curve="1"`));
+    }
+    // Generation 6 rotates 90 degrees along the wedge radius.
+    const gen6 = svg.match(/data-fan-label="6-\d+"[^>]*data-fan-radial="1"/g) ?? [];
+    expect(gen6).toHaveLength(1);
+    expect(svg).not.toMatch(/data-fan-label="6-\d+"[^>]*data-fan-curve="1"/);
+    const start = svg.indexOf('data-fan-label="6-');
+    expect(start).toBeGreaterThanOrEqual(0);
+    const group = svg.slice(start, svg.indexOf('</g></g>', start) + 8);
+    const rotation = /data-fan-rotate="([\d.-]+)"/.exec(group);
+    expect(rotation).not.toBeNull();
+    expect(Math.abs(Number((rotation as RegExpExecArray)[1]))).toBeLessThanOrEqual(90);
+    // Single-line radial labels: one name text element plus at most one date line.
+    expect((group.match(/<text /g) ?? []).length).toBeLessThanOrEqual(2);
+    expect(group).not.toContain('<textPath');
+    expect(group).toContain('Bartholomew');
+    const nameLines = [...group.matchAll(/<text [^>]*>([^<]*)<\/text>/g)]
+      .map((match) => match[1] as string)
+      .filter((text) => !/^\d/.test(text));
+    expect(nameLines).toHaveLength(1);
+  });
+
+  it('renders every sixth-generation label radially in a full binary fan', () => {
+    const { project, rootId } = fullAncestorTree(6);
+    const fan = buildAncestorFan(project, rootId);
+    expect(fan.generations).toBe(6);
+    const svg = renderFullFanChartSvg(fan, { exportedAt: FIXED_DATE }).svg;
+    const radial6 = svg.match(/data-fan-label="6-\d+"[^>]*data-fan-radial="1"/g) ?? [];
+    expect(radial6).toHaveLength(64);
+    expect(svg).not.toMatch(/data-fan-label="6-\d+"[^>]*data-fan-curve="1"/);
+    const curved5 = svg.match(/data-fan-label="5-\d+"[^>]*data-fan-curve="1"/g) ?? [];
+    expect(curved5).toHaveLength(32);
+    // Rotations stay within [-90, 90] so no radial name is upside down anywhere on the circle.
+    const rotations = [...svg.matchAll(/data-fan-label="6-\d+"[^>]*data-fan-rotate="([\d.-]+)"/g)].map((m) => Number(m[1]));
+    expect(rotations).toHaveLength(64);
+    expect(rotations.every((value) => value >= -90 && value <= 90)).toBe(true);
+    expect(new Set(rotations.map((value) => Math.round(value))).size).toBeGreaterThan(6);
+    expect(svg).not.toContain('NaN');
+  });
+});

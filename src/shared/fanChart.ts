@@ -426,8 +426,9 @@ function fitRadialLabel(
   geometry: RadialGeometry,
   initialFont: number,
   minFont: number,
+  maxLines = 2,
 ): FittedLabel | null {
-  const full = bestRadialLayout(name, geometry, initialFont, minFont, 2);
+  const full = bestRadialLayout(name, geometry, initialFont, minFont, maxLines);
   const given = givenName && givenName !== name ? bestRadialLayout(givenName, geometry, initialFont, minFont, 1) : null;
   let chosen = full;
   if (!chosen) chosen = given;
@@ -917,6 +918,65 @@ export function renderFullFanChartSvg(
       }
 
       const years = fanYears(person);
+      // From the sixth generation on, the tangential arc is too short for a full name and
+      // wrapping looks broken. Flip those labels 90° so they run radially along the wedge,
+      // where every generation keeps the same ring thickness to work with.
+      const radialMode = !photo && spanDeg < RADIAL_LABEL_MAX_SPAN;
+      if (radialMode) {
+        const geometry: RadialGeometry = {
+          textRadius: midRadius,
+          radialBudget: thickness * 0.86,
+          chordAt: (radius) => 2 * radius * spanSin,
+        };
+        const label = fitRadialLabel(
+          displayName(person),
+          person.givenName.trim(),
+          years,
+          geometry,
+          baseFont,
+          Math.max(6.5, baseFont * 0.56),
+          1,
+        );
+        if (label) {
+          const textPoint = {
+            x: cx + Math.cos(midRad) * midRadius,
+            y: cy + Math.sin(midRad) * midRadius,
+          };
+          // Left-half spokes read from the rim inwards, right-half spokes outwards, so the
+          // rotated text is never upside down anywhere on the circle.
+          const rotation =
+            midDeg >= 90 && midDeg <= 270
+              ? midDeg - 180
+              : midDeg > 270
+                ? midDeg - 360
+                : midDeg;
+          const nameHeight = label.lines.length * label.font * 1.08;
+          const dateHeight = label.showDate ? label.dateFont * 1.38 : 0;
+          const totalHeight = nameHeight + dateHeight;
+          const topY = -totalHeight / 2;
+          const midX = cx + Math.cos(midRad) * midRadius;
+          const midY = cy + Math.sin(midRad) * midRadius;
+          const clipId = `full-fan-text-${generation}-${slot}`;
+          defs.push(`<clipPath id="${clipId}"><path d="${path}"/></clipPath>`);
+          const parts: string[] = [
+            `<g clip-path="url(#${clipId})" data-fan-label="${generation}-${slot}" data-fan-mid-x="${num(midX)}" data-fan-mid-y="${num(midY)}" data-fan-side="${side}" data-fan-rotate="${num(rotation)}" data-fan-radial="1"><g transform="translate(${num(textPoint.x)} ${num(textPoint.y)}) rotate(${num(rotation)})">`,
+          ];
+          label.lines.forEach((line, index) => {
+            const baseline = topY + label.font * 0.84 + index * label.font * 1.08;
+            parts.push(
+              `<text x="0" y="${num(baseline)}" text-anchor="middle" font-family="${SERIF}" font-size="${num(label.font)}" font-weight="${generation <= 2 ? 600 : 700}" fill="${ink}">${escapeXml(line)}</text>`,
+            );
+          });
+          if (label.showDate) {
+            const dateBaseline = topY + nameHeight + label.dateFont * 0.97;
+            parts.push(
+              `<text x="0" y="${num(dateBaseline)}" text-anchor="middle" font-family="${SANS}" font-size="${num(label.dateFont)}" font-weight="700" fill="${subInk}">${escapeXml(years)}</text>`,
+            );
+          }
+          parts.push('</g></g>');
+          body.push(parts.join(''));
+        }
+      } else {
       // Full-circle labels follow the curve of the ring. Mom's (upper) arcs read left to right
       // over the top; Dad's (lower) arcs read left to right underneath, both upright.
       const arcWidth = Math.max(
@@ -979,6 +1039,7 @@ export function renderFullFanChartSvg(
         }
         parts.push('</g>');
         body.push(parts.join(''));
+      }
       }
     }
   }
