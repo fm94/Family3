@@ -675,7 +675,7 @@ test('exports an ancestor fan chart for any chosen person as a PNG or SVG keepsa
   expect(circleBuffer.length).toBeGreaterThan(80_000);
 });
 
-test('exports a print-ready PNG, a one-page PDF poster and an SVG vector file', async ({ page, request }, testInfo) => {
+test('exports a transparent PNG, a tiled multi-page A4 PDF and an SVG vector file', async ({ page, request }, testInfo) => {
   test.skip(testInfo.project.name === 'mobile', 'Full-size downloads are exercised on desktop.');
 
   const name = uniqueName('E2E Export');
@@ -715,6 +715,27 @@ test('exports a print-ready PNG, a one-page PDF poster and an SVG vector file', 
   expect(pngWidth / pngHeight).toBeGreaterThan(1.3);
   expect(pngWidth / pngHeight).toBeLessThan(4.5);
   expect(png.buffer.length).toBeGreaterThan(150_000);
+  // PNG carries an alpha channel and the corners are fully transparent.
+  expect(png.buffer[25]).toBe(6);
+  const alphaProbe = await page.evaluate(async (base64) => {
+    const bin = atob(base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let index = 0; index < bin.length; index += 1) bytes[index] = bin.charCodeAt(index);
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext('2d') as CanvasRenderingContext2D;
+    context.drawImage(bitmap, 0, 0);
+    const corners = [
+      context.getImageData(0, 0, 1, 1).data[3],
+      context.getImageData(bitmap.width - 1, 0, 1, 1).data[3],
+      context.getImageData(0, bitmap.height - 1, 1, 1).data[3],
+      context.getImageData(bitmap.width - 1, bitmap.height - 1, 1, 1).data[3],
+    ];
+    return { corners };
+  }, png.buffer.toString('base64'));
+  expect(alphaProbe.corners).toEqual([0, 0, 0, 0]);
 
   // ── PDF ──
   const pdf = await downloadFormat('pdf');
@@ -723,24 +744,23 @@ test('exports a print-ready PNG, a one-page PDF poster and an SVG vector file', 
   expect(pdf.buffer.includes(Buffer.from('%%EOF'))).toBe(true);
   expect(pdf.buffer.length).toBeGreaterThan(150_000);
   const pdfText = pdf.buffer.toString('latin1');
-  expect((pdfText.match(/\/Type\s*\/Page(?![s])/g) ?? []).length).toBe(1);
-  const mediaBox = /\/MediaBox\s*\[\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(pdfText);
-  expect(mediaBox).not.toBeNull();
-  const [x0, y0, pageWidth, pageHeight] = (mediaBox as RegExpExecArray).slice(1).map(Number) as [
-    number,
-    number,
-    number,
-    number,
-  ];
-  expect(x0).toBe(0);
-  expect(y0).toBe(0);
-  expect(pageWidth).toBeGreaterThan(2000);
-  expect(pageWidth).toBeLessThanOrEqual(14_400.5);
-  expect(pageHeight).toBeGreaterThan(800);
-  expect(pageHeight).toBeLessThanOrEqual(14_400.5);
-  // A 2× export of the 35-person demo at ~150 DPI is a wide landscape poster.
-  expect(pageWidth).toBeGreaterThan(pageHeight * 1.3);
-  expect(pageWidth).toBeLessThan(pageHeight * 4.5);
+  const pageCount = (pdfText.match(/\/Type\s*\/Page(?![s])/g) ?? []).length;
+  expect(pageCount).toBeGreaterThan(1);
+  const mediaBoxes = [...pdfText.matchAll(/\/MediaBox\s*\[\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\]/g)].map(
+    (match) => match.slice(1).map(Number) as [number, number, number, number],
+  );
+  expect(mediaBoxes).toHaveLength(pageCount);
+  for (const [x0, y0, pageWidth, pageHeight] of mediaBoxes) {
+    expect(x0).toBe(0);
+    expect(y0).toBe(0);
+    // Portrait A4 pages (210 × 297 mm in points).
+    expect(pageWidth).toBeCloseTo(595.28, 1);
+    expect(pageHeight).toBeCloseTo(841.89, 1);
+    expect(pageHeight).toBeGreaterThan(pageWidth);
+  }
+  // Every page keeps an alpha mask and the tiled diagram is drawn across all pages.
+  expect((pdfText.match(/\/SMask/g) ?? []).length).toBeGreaterThanOrEqual(pageCount);
+  expect((pdfText.match(/\/Subtype\s*\/Image/g) ?? []).length).toBeGreaterThanOrEqual(pageCount);
 
   // ── SVG ──
   const svg = await downloadFormat('svg');
@@ -794,7 +814,7 @@ test('keeps the export sheet and its action bar usable on a phone screen', async
 
   // Switch to PDF; the metric must be real, then the button stays reachable after scrolling content.
   await page.locator('.format-card[data-format="pdf"]').click();
-  await expect(page.locator('[data-testid="metric-pdf"]')).toContainText('in');
+  await expect(page.locator('[data-testid="metric-pdf"]')).toContainText('A4 page');
   await expect(page.locator('[data-testid="metric-pdf"]')).not.toContainText('0.0 × 0.0');
   await page.locator('.format-card[data-format="svg"]').click();
   await expectInsideViewport(page.locator('.export-actions'));

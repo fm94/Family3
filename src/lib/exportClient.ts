@@ -5,7 +5,10 @@ import manropeLatin from '@fontsource-variable/manrope/files/manrope-latin-wght-
 import type { FamilyProject } from '../shared/types';
 import type { FamilyLayout } from '../shared/layout';
 import {
+  A4_HEIGHT_PT,
+  A4_WIDTH_PT,
   computeExportPlan,
+  computeTiledPdfPlan,
   shrinkPlan,
   type ExportPlan,
   type ExportSettings,
@@ -87,13 +90,7 @@ export function loadExportFontCss(): Promise<string> {
   return fontCssPromise;
 }
 
-async function drawSvgToCanvas(
-  svg: string,
-  svgWidth: number,
-  svgHeight: number,
-  pixelWidth: number,
-  pixelHeight: number,
-): Promise<HTMLCanvasElement> {
+async function loadSvgImage(svg: string): Promise<{ image: HTMLImageElement; url: string }> {
   const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
   try {
     const image = new Image();
@@ -108,6 +105,22 @@ async function drawSvgToCanvas(
     } catch {
       // Some browsers reject decode() for SVG images that are nevertheless ready to draw.
     }
+    return { image, url };
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    throw error;
+  }
+}
+
+async function drawSvgToCanvas(
+  svg: string,
+  svgWidth: number,
+  svgHeight: number,
+  pixelWidth: number,
+  pixelHeight: number,
+): Promise<HTMLCanvasElement> {
+  const { image, url } = await loadSvgImage(svg);
+  try {
     const canvas = document.createElement('canvas');
     canvas.width = pixelWidth;
     canvas.height = pixelHeight;
@@ -116,6 +129,42 @@ async function drawSvgToCanvas(
     context.imageSmoothingEnabled = true;
     context.imageSmoothingQuality = 'high';
     context.setTransform(pixelWidth / svgWidth, 0, 0, pixelHeight / svgHeight, 0, 0);
+    context.drawImage(image, 0, 0, svgWidth, svgHeight);
+    return canvas;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/**
+ * Draw the rendered tree SVG into a canvas whose orientation matches the tiled A4 PDF.
+ * Wide trees are rotated 90° clockwise so the original left-to-right width becomes the page
+ * stack direction (top to bottom), while the original height spans the page width.
+ */
+async function drawSvgToOrientedCanvas(
+  svg: string,
+  svgWidth: number,
+  svgHeight: number,
+  pixelWidth: number,
+  pixelHeight: number,
+  rotated: boolean,
+): Promise<HTMLCanvasElement> {
+  const { image, url } = await loadSvgImage(svg);
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error(t('client.noCanvas'));
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = 'high';
+    if (rotated) {
+      const scaleX = pixelWidth / svgHeight;
+      const scaleY = pixelHeight / svgWidth;
+      context.setTransform(0, scaleY, -scaleX, 0, pixelWidth, 0);
+    } else {
+      context.setTransform(pixelWidth / svgWidth, 0, 0, pixelHeight / svgHeight, 0, 0);
+    }
     context.drawImage(image, 0, 0, svgWidth, svgHeight);
     return canvas;
   } finally {
@@ -147,6 +196,60 @@ async function buildPdf(jpegDataUrl: string, plan: ExportPlan, title: string): P
     compress: true,
   });
   pdf.addImage(jpegDataUrl, 'JPEG', 0, 0, width, height, undefined, 'FAST');
+  pdf.setProperties({
+    title,
+    subject: t('client.defaultTitle'),
+    creator: 'Rootline',
+    author: title,
+  });
+  return pdf.output('blob');
+}
+
+/**
+ * Build a multi-page PDF from an already-oriented transparent raster: each portrait A4 page
+ * receives a full-width slice of the tall image, so the pages line up edge to edge without
+ * any paper background painted behind the drawing. PNG encoding keeps the alpha channel.
+ */
+async function buildTiledPdf(
+  orientedCanvas: HTMLCanvasElement,
+  plan: ExportPlan,
+  title: string,
+): Promise<Blob> {
+  const { jsPDF } = await import('jspdf');
+  const pageWidth = plan.pdfPageWidthPt || A4_WIDTH_PT;
+  const pageHeight = plan.pdfPageHeightPt || A4_HEIGHT_PT;
+  const pdf = new jsPDF({
+    orientation: 'portrait',
+    unit: 'pt',
+    format: [pageWidth, pageHeight],
+    compress: true,
+  });
+  const rasterWidth = orientedCanvas.width;
+  const rasterHeight = orientedCanvas.height;
+  const pageContentHeightPx = (rasterWidth * pageHeight) / pageWidth;
+  const pageCount = Math.max(
+    1,
+    plan.pdfPageCount || Math.ceil(rasterHeight / pageContentHeightPx - 1e-6),
+  );
+  for (let page = 0; page < pageCount; page += 1) {
+    if (page > 0) pdf.addPage([pageWidth, pageHeight], 'portrait');
+    const startY = page * pageContentHeightPx;
+    const sliceHeight = Math.max(0, Math.min(pageContentHeightPx, rasterHeight - startY));
+    const pageCanvas = document.createElement('canvas');
+    pageCanvas.width = rasterWidth;
+    pageCanvas.height = Math.max(1, Math.round(pageContentHeightPx));
+    const context = pageCanvas.getContext('2d');
+    if (!context) throw new Error(t('client.noCanvas'));
+    context.clearRect(0, 0, pageCanvas.width, pageCanvas.height);
+    if (sliceHeight > 0) {
+      context.drawImage(orientedCanvas, 0, startY, rasterWidth, sliceHeight, 0, 0, rasterWidth, sliceHeight);
+    }
+    const dataUrl = pageCanvas.toDataURL('image/png');
+    pageCanvas.width = 1;
+    pageCanvas.height = 1;
+    if (!dataUrl.startsWith('data:image/png')) throw new Error(t('client.posterEncodeFailed'));
+    pdf.addImage(dataUrl, 'PNG', 0, 0, pageWidth, pageHeight, undefined, 'FAST');
+  }
   pdf.setProperties({
     title,
     subject: t('client.defaultTitle'),
@@ -195,43 +298,63 @@ export async function exportFamilyTree(
   options: ExportTaskOptions = {},
 ): Promise<ExportResult> {
   const limits = options.limits ?? detectRasterLimits();
-  let plan = computeExportPlan(layout, settings, limits);
   if (layout.empty) throw new Error(t('client.needPerson'));
   const slug = `${sanitizeFilename(project.name)}-family-tree`;
   const exportedAt = options.exportedAt ?? new Date();
+  // PNG and PDF tree exports have a transparent background; the SVG poster keeps its paper.
+  const transparentBackground = settings.format !== 'svg';
+  const svgPlan = computeExportPlan(
+    layout,
+    { format: 'svg', scale: 1, includeChrome: settings.includeChrome },
+    limits,
+  );
 
   options.onProgress?.(t('client.preparingFonts'));
   const fontCss = await loadExportFontCss();
   options.onProgress?.(t('client.layingOutPoster'));
+  // Printable tree PDFs tile the diagram alone (no poster header/footer) so the tree itself
+  // fills the full A4 page width edge to edge.
+  const includeChrome = settings.format === 'pdf' ? false : settings.includeChrome;
   const rendered = renderExportSvg(project, layout, {
     fontCss,
     exportedAt,
-    includeChrome: settings.includeChrome,
+    includeChrome,
+    transparentBackground,
+    cropToContent: settings.format === 'pdf',
   });
 
   if (settings.format === 'svg') {
     return {
       blob: new Blob([rendered.svg], { type: 'image/svg+xml;charset=utf-8' }),
       filename: `${slug}.svg`,
-      plan,
+      plan: svgPlan,
     };
   }
 
-  let lastError: unknown = null;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    try {
-      if (plan.format === 'png') {
+  if (settings.format === 'pdf') {
+    let plan = computeTiledPdfPlan(layout, { ...settings, includeChrome: false }, limits);
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      try {
         options.onProgress?.(
           attempt === 0
-            ? t('client.renderingImage')
+            ? t('client.renderingTreePages')
             : t('client.renderingSaferSize', { attempt: attempt + 1 }),
         );
-        const canvas = await drawSvgToCanvas(rendered.svg, rendered.width, rendered.height, plan.pixelWidth, plan.pixelHeight);
+        const canvas = await drawSvgToOrientedCanvas(
+          rendered.svg,
+          rendered.width,
+          rendered.height,
+          plan.pixelWidth,
+          plan.pixelHeight,
+          Boolean(plan.pdfRotated),
+        );
         try {
-          const blob = await canvasToPngBlob(canvas);
+          options.onProgress?.(t('client.buildingPdf'));
+          const blob = await buildTiledPdf(canvas, plan, project.name);
           return {
             blob,
-            filename: `${slug}.png`,
+            filename: `${slug}.pdf`,
             plan,
             widthPx: plan.pixelWidth,
             heightPx: plan.pixelHeight,
@@ -240,25 +363,38 @@ export async function exportFamilyTree(
           canvas.width = 1;
           canvas.height = 1;
         }
+      } catch (error) {
+        lastError = error;
+        if (attempt < 3) plan = shrinkPlan(plan, 0.72);
       }
+    }
+    const detail = lastError instanceof Error ? lastError.message : t('client.unknownError');
+    throw new Error(t('client.exportFailed', { detail }));
+  }
 
+  let plan = computeExportPlan(layout, settings, limits);
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
       options.onProgress?.(
         attempt === 0
-          ? t('client.renderingPosterImage')
+          ? t('client.renderingImage')
           : t('client.renderingSaferSize', { attempt: attempt + 1 }),
       );
       const canvas = await drawSvgToCanvas(rendered.svg, rendered.width, rendered.height, plan.pixelWidth, plan.pixelHeight);
-      let dataUrl: string;
       try {
-        dataUrl = canvas.toDataURL('image/jpeg', 0.93);
+        const blob = await canvasToPngBlob(canvas);
+        return {
+          blob,
+          filename: `${slug}.png`,
+          plan,
+          widthPx: plan.pixelWidth,
+          heightPx: plan.pixelHeight,
+        };
       } finally {
         canvas.width = 1;
         canvas.height = 1;
       }
-      if (!dataUrl.startsWith('data:image/jpeg')) throw new Error(t('client.posterEncodeFailed'));
-      options.onProgress?.(t('client.buildingPdf'));
-      const blob = await buildPdf(dataUrl, plan, project.name);
-      return { blob, filename: `${slug}.pdf`, plan, widthPx: plan.pixelWidth, heightPx: plan.pixelHeight };
     } catch (error) {
       lastError = error;
       if (attempt < 3) plan = shrinkPlan(plan, 0.72);

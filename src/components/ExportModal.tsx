@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { FamilyProject, Person } from '../shared/types';
 import type { FamilyLayout } from '../shared/layout';
 import type { ExportFormat } from '../shared/exportPlan';
-import { computeExportPlan } from '../shared/exportPlan';
+import { computeExportPlan, computeTiledPdfPlan } from '../shared/exportPlan';
 import { Modal } from './Modal';
 import { Icon, type IconName } from './Icon';
 import {
@@ -81,7 +81,7 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
   const treePlans = useMemo(
     () => ({
       png: computeExportPlan(layout, { format: 'png', scale, includeChrome }, limits),
-      pdf: computeExportPlan(layout, { format: 'pdf', scale, includeChrome }, limits),
+      pdf: computeTiledPdfPlan(layout, { format: 'pdf', scale, includeChrome: false }, limits),
       svg: computeExportPlan(layout, { format: 'svg', scale: 1, includeChrome }, limits),
     }),
     [layout, scale, includeChrome, limits],
@@ -170,9 +170,16 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
       });
     }
     if (id === 'pdf') {
+      const dpi = Math.round(candidate.pdfDpi);
+      if (view === 'tree') {
+        const pages = candidate.pdfPageCount || 1;
+        return pages === 1
+          ? t('export.metricPdfA4One', { dpi })
+          : t('export.metricPdfA4Many', { pages, dpi });
+      }
       const wIn = (candidate.pdfPageWidthPt / 72).toFixed(1);
       const hIn = (candidate.pdfPageHeightPt / 72).toFixed(1);
-      return t('export.metricPdf', { width: wIn, height: hIn, dpi: Math.round(candidate.pdfDpi) });
+      return t('export.metricPdf', { width: wIn, height: hIn, dpi });
     }
     return t('export.metricPng', {
       width: candidate.pixelWidth.toLocaleString(),
@@ -504,8 +511,20 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
                     <Icon name={option.icon} size={22} />
                   </span>
                   <span className="format-info">
-                    <strong>{t(option.titleKey)}</strong>
-                    <small>{t(option.descriptionKey)}</small>
+                    <strong>
+                      {t(
+                        view === 'tree' && option.id === 'pdf'
+                          ? 'export.formatPdfTreeTitle'
+                          : option.titleKey,
+                      )}
+                    </strong>
+                    <small>
+                      {t(
+                        view === 'tree' && option.id === 'pdf'
+                          ? 'export.formatPdfTreeDesc'
+                          : option.descriptionKey,
+                      )}
+                    </small>
                     <span className="format-metric" data-testid={`metric-${option.id}`}>
                       {formatMetric(option.id)}
                     </span>
@@ -522,7 +541,11 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
         {format !== 'svg' && (
           <fieldset className="export-fieldset">
             <legend className="field-label">
-              {view === 'tree' ? (format === 'pdf' ? t('export.posterQuality') : t('export.resolution')) : t('export.imageQuality')}
+              {view === 'tree'
+                ? format === 'pdf'
+                  ? t('export.printQuality')
+                  : t('export.resolution')
+                : t('export.imageQuality')}
             </legend>
             <div className="scale-row">
               <div className="segmented segmented--scale" role="radiogroup" aria-label={t('export.resolutionAria')}>
@@ -543,7 +566,11 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
               </div>
               <div className="export-metric-box">
                 <span className="export-metric-label">
-                  {format === 'pdf' ? t('export.posterSize') : t('export.finalImage')}
+                  {view === 'tree' && format === 'pdf'
+                    ? t('export.printPages')
+                    : format === 'pdf'
+                      ? t('export.posterSize')
+                      : t('export.finalImage')}
                 </span>
                 <strong data-testid="export-plan-metric">{formatMetric(format)}</strong>
               </div>
@@ -566,7 +593,7 @@ export function ExportModal({ project, layout, initialFanPersonId, onClose, onEx
           </fieldset>
         )}
 
-        {view === 'tree' && (
+        {view === 'tree' && format !== 'pdf' && (
         <div className="export-option-row">
           <div className="export-option-text">
             <strong>{t('export.framing')}</strong>

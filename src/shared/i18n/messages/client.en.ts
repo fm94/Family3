@@ -13,6 +13,7 @@ const client = {
   'client.renderingImage': 'Rendering high-resolution image…',
   'client.renderingSaferSize': 'Rendering at a safer size (attempt {attempt})…',
   'client.renderingPosterImage': 'Rendering poster image…',
+  'client.renderingTreePages': 'Rendering printable A4 pages…',
   'client.buildingPdf': 'Building PDF…',
   'client.unknownError': 'Unknown rendering error',
   'client.exportFailed': 'The export did not finish ({detail}). Try a smaller scale or export as SVG.',

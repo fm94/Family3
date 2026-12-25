@@ -13,9 +13,9 @@ export const BLOCK_GAP = 56;
 /** Minimum vertical gap between two generation rows (room for connector buses). */
 export const ROW_GAP = 132;
 
-const PAGE_PAD_X = 64;
-const TOP_PAD = 54;
-const BOTTOM_PAD = 64;
+export const PAGE_PAD_X = 64;
+export const TOP_PAD = 54;
+export const BOTTOM_PAD = 64;
 /** First horizontal bus lane below a row of cards. */
 const LANE_BASE = 28;
 /** Distance between two neighbouring horizontal bus lanes. */

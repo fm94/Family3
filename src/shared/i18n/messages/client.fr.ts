@@ -15,6 +15,7 @@ const clientFr: Record<keyof typeof en, string> = {
   'client.renderingImage': 'Rendu de l’image haute résolution…',
   'client.renderingSaferSize': 'Nouvel essai à une taille plus sûre (tentative {attempt})…',
   'client.renderingPosterImage': 'Rendu de l’image de l’affiche…',
+  'client.renderingTreePages': 'Rendu des pages A4 imprimables…',
   'client.buildingPdf': 'Création du PDF…',
   'client.unknownError': 'Erreur de rendu inconnue',
   'client.exportFailed': 'L’export ne s’est pas terminé ({detail}). Essayez une échelle plus petite ou exportez en SVG.',

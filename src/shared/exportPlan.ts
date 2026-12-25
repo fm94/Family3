@@ -1,4 +1,4 @@
-import type { FamilyLayout } from './layout';
+import { BOTTOM_PAD, PAGE_PAD_X, TOP_PAD, type FamilyLayout } from './layout';
 import { EXPORT_FOOTER_HEIGHT, EXPORT_HEADER_HEIGHT, EXPORT_MIN_WIDTH } from './render';
 
 export type ExportFormat = 'png' | 'pdf' | 'svg';
@@ -31,6 +31,14 @@ export interface ExportPlan {
   pdfPageWidthPt: number;
   pdfPageHeightPt: number;
   pdfDpi: number;
+  /** PDF only: 1 for poster sheets, or the number of A4 pages for tree PDFs. */
+  pdfPageCount: number;
+  /** True when the tree PDF is tiled across portrait A4 pages. */
+  pdfTiled?: boolean;
+  /** True when the wide diagram was rotated 90° so its long axis runs vertically. */
+  pdfRotated?: boolean;
+  /** Oriented diagram width in SVG units (short side used to fill the A4 page width). */
+  pdfOrientedWidth?: number;
 }
 
 export const PDF_MAX_POINTS = 14400; // 200 inches — the PDF spec's page limit.
@@ -67,6 +75,7 @@ export function computeExportPlan(
     pdfPageWidthPt: 0,
     pdfPageHeightPt: 0,
     pdfDpi: 0,
+    pdfPageCount: 0,
   };
   if (settings.format === 'svg') return base;
 
@@ -108,6 +117,64 @@ export function computeExportPlan(
     pdfPageWidthPt,
     pdfPageHeightPt,
     pdfDpi,
+    pdfPageCount: 1,
+  };
+}
+
+/** ISO A4 portrait page in PDF points. */
+export const A4_WIDTH_PT = (210 / 25.4) * 72; // 595.28 pt
+export const A4_HEIGHT_PT = (297 / 25.4) * 72; // 841.89 pt
+
+/**
+ * Plan a printable tree PDF made of portrait A4 pages with a transparent background.
+ * A wide diagram is turned 90° so its long axis runs vertically; the short axis is scaled to
+ * fill the full page width (210 mm), and the long axis is sliced down consecutive A4 pages.
+ * A diagram that is already taller than wide stays upright and is sliced the same way.
+ * Raster resolution follows the requested quality (~75 / 150 / 225 DPI) and is capped by the
+ * browser canvas limits, automatically lowering DPI while keeping the page size fixed.
+ */
+export function computeTiledPdfPlan(
+  layout: Pick<FamilyLayout, 'width' | 'height'>,
+  settings: ExportSettings,
+  limits: RasterLimits,
+): ExportPlan {
+  // Tiled PDFs always export the tree diagram alone, cropped tight to its content bounds so
+  // the diagram itself fills the full page width edge to edge.
+  const svgWidth = Math.max(1, layout.width - PAGE_PAD_X * 2);
+  const svgHeight = Math.max(1, layout.height - TOP_PAD - BOTTOM_PAD);
+  const rotated = svgWidth > svgHeight;
+  const orientedWidth = rotated ? svgHeight : svgWidth;
+  const orientedHeight = rotated ? svgWidth : svgHeight;
+  const requestedScale = Math.max(0.25, settings.scale);
+  // 2× is the default 150 DPI print quality; 1× is 75 DPI and 3× is 225 DPI.
+  const targetDpi = PDF_NOMINAL_DPI * Math.max(0.5, Math.min(1.5, requestedScale / 2));
+  const desiredWidthPx = Math.max(1, Math.round((A4_WIDTH_PT / 72) * targetDpi));
+  const widthByDim = limits.maxDim * (orientedWidth / orientedHeight);
+  const widthByArea = Math.sqrt((limits.maxPixels * orientedWidth) / orientedHeight);
+  const maxWidthPx = Math.max(1, Math.floor(Math.min(limits.maxDim, widthByDim, widthByArea)));
+  const pixelWidth = Math.max(1, Math.min(desiredWidthPx, maxWidthPx));
+  const pixelHeight = Math.max(1, Math.round((pixelWidth * orientedHeight) / orientedWidth));
+  const effectiveScale = pixelWidth / Math.max(1, orientedWidth);
+  const capped = pixelWidth < desiredWidthPx - 1e-6;
+  const pdfDpi = pixelWidth / (A4_WIDTH_PT / 72);
+  const pageContentHeightPx = (pixelWidth * A4_HEIGHT_PT) / A4_WIDTH_PT;
+  const pdfPageCount = Math.max(1, Math.ceil(pixelHeight / pageContentHeightPx - 1e-6));
+  return {
+    format: 'pdf',
+    svgWidth,
+    svgHeight,
+    requestedScale,
+    effectiveScale,
+    pixelWidth,
+    pixelHeight,
+    capped,
+    pdfPageWidthPt: A4_WIDTH_PT,
+    pdfPageHeightPt: A4_HEIGHT_PT,
+    pdfDpi,
+    pdfPageCount,
+    pdfTiled: true,
+    pdfRotated: rotated,
+    pdfOrientedWidth: orientedWidth,
   };
 }
 
@@ -116,6 +183,16 @@ export function shrinkPlan(plan: ExportPlan, factor: number): ExportPlan {
   const pixelWidth = Math.max(1, Math.round(plan.pixelWidth * factor));
   const pixelHeight = Math.max(1, Math.round(plan.pixelHeight * factor));
   const effectiveScale = pixelWidth / Math.max(1, plan.svgWidth);
+  if (plan.pdfTiled) {
+    return {
+      ...plan,
+      pixelWidth,
+      pixelHeight,
+      effectiveScale: pixelWidth / Math.max(1, plan.pdfOrientedWidth ?? plan.svgWidth),
+      capped: true,
+      pdfDpi: plan.pdfDpi * factor,
+    };
+  }
   if (plan.format === 'pdf') {
     let pdfPageWidthPt = (pixelWidth * 72) / PDF_NOMINAL_DPI;
     let pdfPageHeightPt = (pixelHeight * 72) / PDF_NOMINAL_DPI;

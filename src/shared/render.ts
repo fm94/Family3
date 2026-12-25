@@ -2,8 +2,11 @@ import type { FamilyProject, Gender, Person } from './types';
 import { GENDER_LABELS } from './types';
 import { t, tp } from './i18n';
 import {
+  BOTTOM_PAD,
   CARD_H,
   CARD_W,
+  PAGE_PAD_X,
+  TOP_PAD,
   type FamilyLayout,
   type LayoutPerson,
   type LayoutUnion,
@@ -347,6 +350,10 @@ export interface ExportSvgOptions {
   fontCss?: string;
   exportedAt?: Date;
   includeChrome?: boolean;
+  /** Leave the paper background and dot texture out (PNG and PDF tree exports). */
+  transparentBackground?: boolean;
+  /** Crop the layout's outer page padding so the tree fills the full canvas. */
+  cropToContent?: boolean;
   minWidth?: number;
   idPrefix?: string;
 }
@@ -407,16 +414,32 @@ export function renderExportSvg(
   options: ExportSvgOptions = {},
 ): ExportSvgResult {
   const includeChrome = options.includeChrome ?? true;
+  const transparentBackground = options.transparentBackground ?? false;
+  const cropToContent = options.cropToContent ?? false;
   const exportedAt = options.exportedAt ?? new Date();
   const prefix = options.idPrefix ?? 'rl';
   const parts = renderTreeParts(project, layout, { interactive: false, idPrefix: prefix });
 
   const headerHeight = includeChrome ? EXPORT_HEADER_HEIGHT : 0;
   const footerHeight = includeChrome ? EXPORT_FOOTER_HEIGHT : 0;
-  const width = includeChrome ? Math.max(layout.width, options.minWidth ?? EXPORT_MIN_WIDTH) : layout.width;
-  const height = includeChrome ? layout.height + headerHeight + footerHeight : layout.height;
-  const treeOffsetX = includeChrome ? Math.floor((width - layout.width) / 2) : 0;
-  const treeOffsetY = headerHeight;
+  const contentWidth = Math.max(1, layout.width - PAGE_PAD_X * 2);
+  const contentHeight = Math.max(1, layout.height - TOP_PAD - BOTTOM_PAD);
+  const width = cropToContent
+    ? contentWidth
+    : includeChrome
+      ? Math.max(layout.width, options.minWidth ?? EXPORT_MIN_WIDTH)
+      : layout.width;
+  const height = cropToContent
+    ? contentHeight
+    : includeChrome
+      ? layout.height + headerHeight + footerHeight
+      : layout.height;
+  const treeOffsetX = cropToContent
+    ? -PAGE_PAD_X
+    : includeChrome
+      ? Math.floor((width - layout.width) / 2)
+      : 0;
+  const treeOffsetY = cropToContent ? -TOP_PAD : headerHeight;
 
   const living = project.people.filter((p) => !p.deceased).length;
   const deceased = project.people.length - living;
@@ -428,7 +451,9 @@ export function renderExportSvg(
     deceased: tp('render.deceased', deceased),
   });
 
-  const extraDefs = `
+  const extraDefs = transparentBackground
+    ? ''
+    : `
   <linearGradient id="${prefix}-paper" x1="0" y1="0" x2="0.35" y2="1">
     <stop offset="0" stop-color="#FCF9F4"/><stop offset="0.55" stop-color="#F8F4EC"/><stop offset="1" stop-color="#F3EDE3"/>
   </linearGradient>${
@@ -440,6 +465,12 @@ export function renderExportSvg(
       : ''
   }`;
 
+  const paperLayer = transparentBackground
+    ? ''
+    : `
+  <rect x="0" y="0" width="${width}" height="${height}" fill="url(#${prefix}-paper)"/>
+  <rect x="0" y="0" width="${width}" height="${height}" fill="url(#${prefix}-dots)"/>`;
+
   let chrome = '';
   if (includeChrome) {
     const legend = renderLegend(width);
@@ -447,9 +478,7 @@ export function renderExportSvg(
     const titleMaxWidth = Math.max(180, width - titleX - 64 - legend.width - 36);
     const title = escapeXml(truncateToWidth(project.name.trim() || t('model.untitledFamily'), titleMaxWidth, 38, -0.45, 'serif'));
 
-    chrome = `
-  <rect x="0" y="0" width="${width}" height="${height}" fill="url(#${prefix}-paper)"/>
-  <rect x="0" y="0" width="${width}" height="${height}" fill="url(#${prefix}-dots)"/>
+    chrome = `${paperLayer}
   <rect x="18" y="18" width="${width - 36}" height="${height - 36}" rx="20" fill="none" stroke="#D9CEBD" stroke-width="1" opacity="0.8"/>
   <g class="rl-brandmark">
     <circle cx="88" cy="60" r="23" fill="#1F3A32"/>
@@ -467,9 +496,7 @@ export function renderExportSvg(
   <text class="rl-footer" x="64" y="${height - 20}">${escapeXml(t('render.footerDrawn'))}</text>
   <text class="rl-footer" x="${width - 64}" y="${height - 20}" text-anchor="end">${escapeXml(t('client.exportedOn', { date: formatLongDate(exportedAt) }))}</text>`;
   } else {
-    chrome = `
-  <rect x="0" y="0" width="${width}" height="${height}" fill="url(#${prefix}-paper)"/>
-  <rect x="0" y="0" width="${width}" height="${height}" fill="url(#${prefix}-dots)"/>`;
+    chrome = paperLayer;
   }
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">

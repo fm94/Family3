@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  A4_HEIGHT_PT,
+  A4_WIDTH_PT,
   PDF_MAX_POINTS,
   computeExportPlan,
+  computeTiledPdfPlan,
   exportSvgSize,
   shrinkPlan,
   type ExportSettings,
   type RasterLimits,
 } from '../../src/shared/exportPlan';
 import { EXPORT_FOOTER_HEIGHT, EXPORT_HEADER_HEIGHT, EXPORT_MIN_WIDTH } from '../../src/shared/render';
+import { BOTTOM_PAD, PAGE_PAD_X, TOP_PAD } from '../../src/shared/layout';
 
 const desktop: RasterLimits = { maxDim: 28000, maxPixels: 120_000_000, label: 'desktop' };
 const iphone: RasterLimits = { maxDim: 8192, maxPixels: 16_000_000, label: 'ios' };
@@ -104,4 +108,68 @@ describe('export planner', () => {
     expect(pdfSmaller.pdfDpi).toBeCloseTo(150, 1);
     expect(pdfSmaller.capped).toBe(true);
   });
+
+  it('plans tree PDFs as portrait A4 tile pages, rotating wide trees to vertical', () => {
+    const wideLayout = { width: 4000, height: 1000 };
+    const wideW = 4000 - PAGE_PAD_X * 2;
+    const wideH = 1000 - TOP_PAD - BOTTOM_PAD;
+    const wide = computeTiledPdfPlan(wideLayout, settings({ format: 'pdf', scale: 2 }), desktop);
+    expect(wide.pdfTiled).toBe(true);
+    expect(wide.pdfRotated).toBe(true);
+    expect(wide.pdfPageWidthPt).toBeCloseTo(A4_WIDTH_PT, 5);
+    expect(wide.pdfPageHeightPt).toBeCloseTo(A4_HEIGHT_PT, 5);
+    expect(wide.pdfPageWidthPt).toBeLessThan(wide.pdfPageHeightPt);
+    expect(wide.pdfDpi).toBeCloseTo(150, 1);
+    expect(wide.pixelWidth).toBe(Math.round((A4_WIDTH_PT / 72) * 150));
+    expect(wide.svgWidth).toBe(wideW);
+    expect(wide.svgHeight).toBe(wideH);
+    expect(wide.effectiveScale).toBeCloseTo(wide.pixelWidth / wideH, 6);
+    // Physical height after rotation fills the page width and is sliced into A4 pages.
+    const expectedPages = Math.ceil(((A4_WIDTH_PT * wideW) / wideH) / A4_HEIGHT_PT - 1e-6);
+    expect(wide.pdfPageCount).toBe(expectedPages);
+    expect(wide.pdfPageCount).toBeGreaterThan(1);
+    expect(wide.pixelHeight).toBe(Math.round((wide.pixelWidth * wideW) / wideH));
+    expect(wide.capped).toBe(false);
+
+    // A tall tree is already vertical: it is not rotated, but still fills page width and tiles.
+    const tallW = 1000 - PAGE_PAD_X * 2;
+    const tallH = 4000 - TOP_PAD - BOTTOM_PAD;
+    const tall = computeTiledPdfPlan({ width: 1000, height: 4000 }, settings({ format: 'pdf', scale: 2 }), desktop);
+    expect(tall.pdfRotated).toBe(false);
+    expect(tall.pixelWidth).toBe(Math.round((A4_WIDTH_PT / 72) * 150));
+    expect(tall.pdfPageCount).toBe(Math.ceil(((A4_WIDTH_PT * tallH) / tallW) / A4_HEIGHT_PT - 1e-6));
+    expect(tall.pixelHeight).toBeGreaterThan(tall.pixelWidth);
+
+    // A compact square tree fits on one A4 page without rotating.
+    const compact = computeTiledPdfPlan({ width: 1000, height: 1000 }, settings({ format: 'pdf', scale: 2 }), desktop);
+    expect(compact.pdfRotated).toBe(false);
+    expect(compact.pdfPageCount).toBe(1);
+
+    // Quality presets control raster DPI while the physical A4 page stays the same.
+    const low = computeTiledPdfPlan(wideLayout, settings({ format: 'pdf', scale: 1 }), desktop);
+    const high = computeTiledPdfPlan(wideLayout, settings({ format: 'pdf', scale: 3 }), desktop);
+    expect(low.pdfDpi).toBeCloseTo(75, 1);
+    expect(high.pdfDpi).toBeCloseTo(225, 1);
+    expect(low.pdfPageWidthPt).toBe(wide.pdfPageWidthPt);
+    expect(high.pdfPageWidthPt).toBe(wide.pdfPageWidthPt);
+  });
+
+  it('caps tiled PDF resolution to browser limits while keeping A4 pages intact', () => {
+    const wide = computeTiledPdfPlan({ width: 60000, height: 1000 }, settings({ format: 'pdf', scale: 3 }), iphone);
+    expect(wide.pdfTiled).toBe(true);
+    expect(wide.capped).toBe(true);
+    expect(wide.pixelWidth).toBeLessThanOrEqual(iphone.maxDim);
+    expect(wide.pixelHeight).toBeLessThanOrEqual(iphone.maxDim);
+    expect(wide.pixelWidth * wide.pixelHeight).toBeLessThanOrEqual(iphone.maxPixels + 1);
+    expect(wide.pdfPageWidthPt).toBeCloseTo(A4_WIDTH_PT, 5);
+    expect(wide.pdfPageHeightPt).toBeCloseTo(A4_HEIGHT_PT, 5);
+    expect(wide.pdfPageCount).toBeGreaterThan(10);
+    const shrunk = shrinkPlan(wide, 0.72);
+    expect(shrunk.capped).toBe(true);
+    expect(shrunk.pixelWidth).toBe(Math.round(wide.pixelWidth * 0.72));
+    expect(shrunk.pdfPageCount).toBe(wide.pdfPageCount);
+    expect(shrunk.pdfPageWidthPt).toBeCloseTo(A4_WIDTH_PT, 5);
+    expect(shrunk.pdfDpi).toBeCloseTo(wide.pdfDpi * 0.72, 3);
+  });
+
 });

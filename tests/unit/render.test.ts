@@ -314,4 +314,32 @@ describe('poster export SVG', () => {
     expect(result.svg).toContain('…');
     expect(result.svg).not.toContain('Faraway Places');
   });
+
+  it('drops the paper background for transparent tree exports while keeping chrome optional', () => {
+    const exportedAt = new Date('2026-12-22T12:00:00Z');
+    const bare = renderExportSvg(demo, layout, {
+      includeChrome: false,
+      exportedAt,
+      transparentBackground: true,
+    });
+    expect(bare.svg).not.toContain('rl-paper');
+    expect(bare.svg).not.toContain('rl-dots');
+    expect(bare.svg).not.toContain('<rect x="0" y="0" width="');
+    expect(countMatches(bare.svg, /class="rl-node /g)).toBe(35);
+    const withChrome = renderExportSvg(demo, layout, {
+      includeChrome: true,
+      exportedAt,
+      transparentBackground: true,
+    });
+    expect(withChrome.svg).not.toContain('rl-paper');
+    expect(withChrome.svg).not.toContain('rl-dots');
+    expect(withChrome.svg).toContain('Drawn with Rootline');
+    expect(withChrome.svg).toContain('rl-title');
+    expect(countMatches(withChrome.svg, /class="rl-node /g)).toBe(35);
+    // The default (opaque) SVG poster still paints its paper.
+    const opaque = renderExportSvg(demo, layout, { includeChrome: true, exportedAt });
+    expect(opaque.svg).toContain('id="rl-paper"');
+    expect(opaque.svg).toContain('id="rl-dots"');
+  });
+
 });
